@@ -224,6 +224,7 @@
   const ROW_ACTIONS = {
     copyRepair: function (d) { window.copyRepairLink(d.url, d.email); },
     copyDelegation: function (d) { window.copyDelegationLink(d.id); },
+    emailInvite: function (d) { window.emailInvite(d.id, 'dgStatus'); },
     revokeDelegation: function (d) { window.revokeDelegationRow(d.id, d.who); },
     revokeGrant: function (d) { window.revokeGrant(d.email); },
   };
@@ -933,12 +934,15 @@
 
   // ── delegation: asking someone to let you send as them ─────────
   let lastApprovalUrl = '';
+  let lastDelegationId = '';
 
   $('btnRequestDelegation').onclick = function () {
     const email = $('dgEmail').value.trim();
     if (!email) { setMsg('dgStatus', 'Enter their email first.', 'bad'); return; }
     google.script.run.withSuccessHandler(function (r) {
       lastApprovalUrl = r.approvalUrl;
+      lastDelegationId = r.id;
+      setMsg('dgEmailed', '');
       setMsg('dgStatus', 'Link ready for ' + r.delegatorEmail + '. Send them the message below.', 'good');
       google.script.run.withSuccessHandler(function (text) {
         $('dgInviteText').value = text;
@@ -954,6 +958,20 @@
       setTimeout(function () { $('dgCopied').textContent = ''; }, 2500);
     });
   }
+  // The server sends it to whoever the stored request names — the page passes
+  // only the request id, never an address.
+  window.emailInvite = function (id, msgId) {
+    if (!id) { setMsg(msgId, 'Create the approval link first.', 'bad'); return; }
+    setMsg(msgId, 'Sending…');
+    google.script.run.withSuccessHandler(function (r) {
+      hideBar();
+      setMsg(msgId, 'Emailed to ' + r.sentTo + ' — you are copied. If it does not arrive, check spam.', 'good');
+    }).withFailureHandler(function (err) {
+      hideBar();
+      setMsg(msgId, clean(err.message), 'bad');
+    }).emailDelegationInvite(id);
+  };
+  $('btnEmailInvite').onclick = function () { window.emailInvite(lastDelegationId, 'dgEmailed'); };
   $('btnCopyInvite').onclick = function () { copyText($('dgInviteText').value, 'Message'); };
   $('btnCopyLink').onclick = function () { copyText(lastApprovalUrl, 'Link'); };
 
@@ -1012,6 +1030,7 @@
           + '<div class="hint">' + esc(sub) + '</div></span>'
           + '<span style="display:flex;gap:8px;align-items:center">'
           + '<span class="chip ' + chip + '">' + esc(label) + '</span>'
+          + (r.status === 'pending' ? '<button class="secondary tiny" data-act="emailInvite" data-id="' + esc(r.id) + '">email invite</button>' : '')
           + (r.status === 'pending' ? '<button class="secondary tiny" data-act="copyDelegation" data-id="' + esc(r.id) + '">copy link</button>' : '')
           + (r.live ? '<button class="secondary tiny" data-act="revokeDelegation" data-id="' + esc(r.id) + '" data-who="' + esc(r.delegatorEmail) + '">stop</button>' : '')
           + '</span></div>';

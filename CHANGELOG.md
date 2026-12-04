@@ -12,6 +12,18 @@ belongs in the commit message and the file it touched, not here.
 
 ---
 
+## [0.16.5] — 2026-12-04
+
+### Added
+- **Email the approval invite from the console.** After you create an approval
+  request, "Email it to them" sends the invite to the person you asked, with
+  you copied and replies going to you. Pending requests in the list also have
+  an "email invite" button. It can only go to the person named on that
+  request, only while the request is pending, and only once every ten
+  minutes. The message comes from the console owner's address. The first time
+  you open the console after this release, Google asks the owner to approve a
+  send-only mail permission; it cannot read anything.
+
 ## [0.16.4] — 2026-12-04
 
 Correctness and security release, found by a structural review of the whole

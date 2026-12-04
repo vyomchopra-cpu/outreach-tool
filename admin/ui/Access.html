@@ -37,10 +37,12 @@
     <textarea id="dgInviteText" rows="12" readonly
       style="width:100%;font-family:inherit;font-size:13px;line-height:1.55"></textarea>
     <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+      <button id="btnEmailInvite">Email it to them</button>
       <button id="btnCopyInvite" class="secondary">Copy message</button>
       <button id="btnCopyLink" class="secondary">Copy link only</button>
       <span id="dgCopied" class="hint"></span>
     </div>
+    <div id="dgEmailed" class="msg"></div>
     <div class="hint" style="margin-top:8px">
       Google shows a permission prompt before our page can explain itself, so
       send the whole message rather than a bare link — a CTO who meets an

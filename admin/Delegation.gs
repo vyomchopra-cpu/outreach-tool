@@ -129,6 +129,52 @@ function delegationInviteText(delegationId) {
 }
 
 /**
+ * Emails the approval invite to the person who was asked, so nobody has to
+ * copy a link into a chat by hand.
+ *
+ * The recipient is read from the stored request, never from the caller: this
+ * is "send the invite for THIS request to the person it names", not a general
+ * mail-out. Only a pending request can be sent, and once per ten minutes, so a
+ * double-click or a stuck button cannot turn into a stream of mail.
+ *
+ * The console runs as its owner (executeAs USER_DEPLOYING), so the message
+ * comes from the owner's address. replyTo and a cc go to the operator who made
+ * the request, so a reply reaches the right person and they keep a copy.
+ *
+ * Needs the send-only script.send_mail scope — MailApp cannot read, list or
+ * search anything. GmailApp stays banned here as in agent/ (README hard rule 1).
+ */
+function emailDelegationInvite(delegationId) {
+  const requester = requireAdmin_();
+  const row = findRow_('Delegations', delegationId);
+  if (!row) throw new Error('No such request: ' + delegationId);
+  if (row.status !== 'pending') {
+    throw new Error('This request is ' + row.status + ' — only a pending request can be emailed');
+  }
+  const to = String(row.delegator_email || '').toLowerCase();
+  if (!isAllowedAgentUser_(to)) throw new Error('Not an address this console may invite: ' + to);
+
+  const cache = CacheService.getScriptCache();
+  const key = 'invite-sent:' + delegationId;
+  if (cache.get(key)) throw new Error('Already emailed in the last 10 minutes — check their inbox and spam');
+
+  MailApp.sendEmail({
+    to: to,
+    cc: requester,
+    replyTo: requester,
+    name: 'MIS Outreach',
+    subject: 'Your approval needed: campaigns under your name (' + row.days_requested + ' days)',
+    body: delegationInviteText(delegationId),
+  });
+  cache.put(key, '1', 600);
+  logEvent_(requester, 'admin_action', {
+    senderEmail: to,
+    detail: { action: 'email_delegation_invite', delegationId: delegationId },
+  });
+  return { sentTo: to, copiedTo: requester };
+}
+
+/**
  * Re-fetch the link for a request that is still pending. Exists because the
  * alternative is a human retyping or trimming a 64-character token out of a
  * URL, which has now gone wrong twice: once truncated by hand-editing, once

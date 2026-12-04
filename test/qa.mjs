@@ -1092,6 +1092,26 @@ check('campaign HTML is never rendered unsandboxed, and row buttons carry no inl
       throw new Error(f + ' builds an inline onclick from data');
   });
 });
+check('admin/ may send mail only through MailApp, with the send-only scope, and only to a stored request\'s delegator', () => {
+  // The console emails approval invites. That must never widen into a way to
+  // read mail (README hard rule 1) or into a general mail-out.
+  const manifest = JSON.parse(readFileSync('admin/appsscript.json', 'utf8'));
+  const scopes = manifest.oauthScopes || [];
+  const adminSrc = readdirSync('admin').filter(f => f.endsWith('.gs'))
+    .map(f => stripComments_(readFileSync(`admin/${f}`, 'utf8'))).join('\n');
+  if (/\bGmailApp\b/.test(adminSrc) || /mail\.google\.com/.test(adminSrc + JSON.stringify(scopes)))
+    throw new Error('admin/ references GmailApp or the full mail.google.com scope');
+  const readScopes = scopes.filter(s => /gmail\.(readonly|modify|compose|metadata)/.test(s));
+  if (readScopes.length) throw new Error('admin/ declares a mail-reading scope: ' + readScopes.join(', '));
+  if (/\bMailApp\b/.test(adminSrc) && !scopes.includes('https://www.googleapis.com/auth/script.send_mail'))
+    throw new Error('admin/ calls MailApp but script.send_mail is not declared');
+  const fn = adminSrc.match(/function emailDelegationInvite[\s\S]*?\n\}/);
+  if (!fn) throw new Error('emailDelegationInvite not found');
+  if (!/row\.delegator_email/.test(fn[0]) || /to:\s*(delegatorEmail|email|params|input)\b/.test(fn[0]))
+    throw new Error('emailDelegationInvite must address the stored request\'s delegator, never a caller-supplied address');
+  if (!/status\s*!==\s*'pending'/.test(fn[0])) throw new Error('emailDelegationInvite does not require a pending request');
+  if (!/CacheService/.test(fn[0])) throw new Error('emailDelegationInvite has no resend throttle');
+});
 check('every function in gateway/AgentApi.gs is sender-gated by requireSender_(), except the pre-registration paths', () => {
   // Two kinds of deliberate exception, both for the same structural reason:
   // there is no Senders row to check a secret against yet.
