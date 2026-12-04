@@ -12,7 +12,43 @@ belongs in the commit message and the file it touched, not here.
 
 ---
 
-## [0.11.0] — 2026-08-13
+## [0.16.4] — 2026-12-04
+
+Correctness and security release, found by a structural review of the whole
+tool. No new features. (This file had stopped at 0.11.0; entries for
+0.12–0.16.3 live in the git log.)
+
+### Fixed
+- **A sender's "show me each campaign first" queue could never load.** It
+  referenced a setting that only the console knew about, so the page failed
+  quietly and showed nothing to approve.
+- **A sender's approval no longer survives an edit.** Previously you could
+  have a campaign approved, change the wording, and still launch it on the old
+  approval. Editing a draft now clears the approval.
+- **Campaign previews can no longer act on the approver's behalf.** The preview
+  of a campaign on the sender's approval page now runs in an isolated frame, so
+  the campaign's own HTML cannot press Approve for them. The console preview is
+  isolated the same way.
+- **Row buttons in the console (copy link, stop, revoke) no longer break on a
+  quote in an address.**
+- **A message that was delivered could be sent a second time** if recording it
+  failed. A delivered send is now remembered and only the recording is retried.
+- **Messages that should not go out could block ones that should.** Suppressed
+  recipients and halted campaigns used to use up a sender's daily allowance
+  while sending nothing. They are now skipped first.
+- **A halted, running or finished campaign can no longer be pulled back** to an
+  earlier stage by confirming a seed send or relaunching it. Launch now needs
+  the campaign to have passed preflight and its seed send.
+- **Scheduling now respects a sender's approval window.** It used to schedule
+  against a window that had already ended.
+- **Health numbers no longer count test sends**, which were diluting reply and
+  bounce rates.
+
+### Changed
+- One shared definition of "can this sender send right now", used everywhere.
+- The automated checks now fail if any project uses a name it does not define,
+  and ignore guards that only appear in a comment.
+
 
 ### Added
 - **Request → approval access flow.** Instead of any current admin granting

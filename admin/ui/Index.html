@@ -211,10 +211,27 @@
 
   const $ = function (id) { return document.getElementById(id); };
   const esc = function (s) {
-    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
-      return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c];
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c];
     });
   };
+
+  // Row buttons carry their arguments in data-* attributes and are dispatched
+  // from here. They used to be inline onclick="fn('<value>')" strings built
+  // from server data — but the browser decodes entities in an attribute BEFORE
+  // the script runs, so escaping the value did not stop a quote in it from
+  // closing the JS string. Data attributes are never parsed as code.
+  const ROW_ACTIONS = {
+    copyRepair: function (d) { window.copyRepairLink(d.url, d.email); },
+    copyDelegation: function (d) { window.copyDelegationLink(d.id); },
+    revokeDelegation: function (d) { window.revokeDelegationRow(d.id, d.who); },
+    revokeGrant: function (d) { window.revokeGrant(d.email); },
+  };
+  document.addEventListener('click', function (ev) {
+    const btn = ev.target.closest ? ev.target.closest('[data-act]') : null;
+    const run = btn && ROW_ACTIONS[btn.getAttribute('data-act')];
+    if (run) run(btn.dataset);
+  });
   // Apps Script wraps thrown errors so messages often already begin "Error:".
   const clean = function (m) { return String(m || '').replace(/^Error:\s*/, ''); };
   let setMsg = function (id, text, cls) {
@@ -639,7 +656,7 @@
           // account — nobody else can do it for them — so put the link one
           // click from the problem instead of in a doc somewhere.
           + (x.stale ? '<div class="hint" style="margin-top:6px">'
-            + '<button class="secondary tiny" onclick="copyRepairLink(\'' + esc(x.repairUrl) + '\', \'' + esc(x.email) + '\')">copy restart link</button>'
+            + '<button class="secondary tiny" data-act="copyRepair" data-url="' + esc(x.repairUrl) + '" data-email="' + esc(x.email) + '">copy restart link</button>'
             + ' <span class="hint">send this to ' + esc(x.email) + ' — only they can restart their own agent</span></div>' : '')
           + '</span><span class="chip">' + esc(x.status) + '</span></div>';
       }).join('') : '<div class="empty">No senders onboarded.</div>';
@@ -995,8 +1012,8 @@
           + '<div class="hint">' + esc(sub) + '</div></span>'
           + '<span style="display:flex;gap:8px;align-items:center">'
           + '<span class="chip ' + chip + '">' + esc(label) + '</span>'
-          + (r.status === 'pending' ? '<button class="secondary tiny" onclick="copyDelegationLink(\'' + esc(r.id) + '\')">copy link</button>' : '')
-          + (r.live ? '<button class="secondary tiny" onclick="revokeDelegationRow(\'' + esc(r.id) + '\', \'' + esc(r.delegatorEmail) + '\')">stop</button>' : '')
+          + (r.status === 'pending' ? '<button class="secondary tiny" data-act="copyDelegation" data-id="' + esc(r.id) + '">copy link</button>' : '')
+          + (r.live ? '<button class="secondary tiny" data-act="revokeDelegation" data-id="' + esc(r.id) + '" data-who="' + esc(r.delegatorEmail) + '">stop</button>' : '')
           + '</span></div>';
       }).join('') : '<div class="empty">No requests yet.</div>';
     }).withFailureHandler(function (err) {
@@ -1022,7 +1039,7 @@
     if (!confirm('Revoke access for ' + email + ' immediately?')) return;
     google.script.run.withSuccessHandler(refreshGrants).withFailureHandler(fail('grantStatus')).revokeAccess(email);
   }
-  window.revokeGrant = revokeGrant; // reached from inline onclick in generated rows
+  window.revokeGrant = revokeGrant; // reached from the data-act dispatcher (ROW_ACTIONS)
 
   function refreshGrants() {
     google.script.run.withSuccessHandler(function (grants) {
@@ -1037,7 +1054,7 @@
           + (g.note ? '  ·  ' + esc(g.note) : '') + '</div></span>'
           + '<span style="display:flex;gap:8px;align-items:center">'
           + '<span class="chip ' + chipClass + '">' + esc(g.status) + '</span>'
-          + (g.status === 'active' ? '<button class="secondary tiny" onclick="revokeGrant(\'' + esc(g.email) + '\')">revoke</button>' : '')
+          + (g.status === 'active' ? '<button class="secondary tiny" data-act="revokeGrant" data-email="' + esc(g.email) + '">revoke</button>' : '')
           + '</span></div>';
       }).join('') : '<div class="empty">No grants issued yet.</div>';
     }).withFailureHandler(function (err) { hideBar(); $('grantsList').innerHTML = '<div class="msg bad">' + esc(clean(err.message)) + '</div>'; })

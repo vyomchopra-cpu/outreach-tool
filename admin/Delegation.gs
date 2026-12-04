@@ -293,11 +293,8 @@ function execApprovalStatus_(campaign) {
   readRows_('Delegations', function (d) {
     return d.status === 'approved' && d.approval_mode === 'blanket';
   }).forEach(function (d) {
-    const s = senders[d.delegator_email];
     // An expired window is not standing permission for anything.
-    const live = s && s.status === 'active'
-      && (!s.sends_expire_at || new Date(s.sends_expire_at) > now);
-    if (live) blanket[d.delegator_email] = true;
+    if (senderState_(senders[d.delegator_email], now).canSend) blanket[d.delegator_email] = true;
   });
 
   const pending = pool.filter(function (email) { return !blanket[email]; });
@@ -319,16 +316,15 @@ function listAvailableSenders() {
     .forEach(function (r) { approvals[r.delegator_email] = r; });
 
   return readRows_('Senders').map(function (s) {
-    const expiresAt = s.sends_expire_at ? new Date(s.sends_expire_at) : null;
-    const expired = !!expiresAt && expiresAt <= now;
+    const state = senderState_(s, now);
     const approval = approvals[s.email];
     return {
       email: s.email,
       displayName: s.display_name,
-      canSend: s.status === 'active' && !expired,
-      expiresAt: expiresAt ? expiresAt.toISOString() : null,
-      daysLeft: (!expired && expiresAt) ? Math.ceil((expiresAt - now) / 86400000) : null,
-      permanent: !expiresAt,
+      canSend: state.canSend,
+      expiresAt: state.expiresAt ? state.expiresAt.toISOString() : null,
+      daysLeft: state.daysLeft,
+      permanent: state.permanent,
       approvalMode: approval ? approval.approval_mode : null,
       approvedByThem: !!approval,
       approvedAt: approval ? approval.decided_at : null,

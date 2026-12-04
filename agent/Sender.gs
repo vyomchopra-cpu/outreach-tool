@@ -33,6 +33,11 @@ function tick() {
     if (hb.killSwitch) { Logger.log('Kill switch on — idle.'); return; }
     if (hb.status !== 'active') { Logger.log('Sender status is ' + hb.status + ' — idle.'); return; }
 
+    // Settle anything that went out last time but could not be recorded BEFORE
+    // asking for new work — otherwise the still-pending row would be handed
+    // straight back and sent a second time.
+    flushUnreportedSends_(email, secret);
+
     const jobs = callCentral_('pollDueJobs', [email, secret]);
     jobs.forEach(function (job) { processJob_(email, secret, job); });
 
@@ -90,7 +95,57 @@ function lastTickStatus_() {
   }
 }
 
+/**
+ * Mail that has genuinely gone out but whose report to central failed. Kept in
+ * this sender's own UserProperties, keyed by queue id, until it is recorded.
+ *
+ * Why this exists: send and report used to share one try block, so a report
+ * that threw AFTER a successful send landed in the catch, which reported the
+ * job as FAILED. Central then scheduled a retry and the recipient got the same
+ * email again. A send that happened is a fact; only the bookkeeping is retried.
+ */
+const UNREPORTED_SENDS_KEY = 'UNREPORTED_SENDS';
+const UNREPORTED_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+
+function unreportedSends_() {
+  try {
+    return JSON.parse(userProps_().getProperty(UNREPORTED_SENDS_KEY) || '{}');
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveUnreportedSends_(map) {
+  userProps_().setProperty(UNREPORTED_SENDS_KEY, JSON.stringify(map));
+}
+
+function flushUnreportedSends_(email, secret) {
+  const map = unreportedSends_();
+  const ids = Object.keys(map);
+  if (!ids.length) return;
+  ids.forEach(function (queueId) {
+    try {
+      callCentral_('reportSent', [email, secret, queueId, map[queueId].rfc || '']);
+      delete map[queueId];
+    } catch (e) {
+      // Stop retrying one that central will never accept (row gone, wrong
+      // owner) rather than failing the same call every tick forever.
+      if (Date.now() - (map[queueId].at || 0) > UNREPORTED_MAX_AGE_MS) delete map[queueId];
+      Logger.log('Still cannot report ' + queueId + ': ' + e.message);
+    }
+  });
+  saveUnreportedSends_(map);
+}
+
 function processJob_(email, secret, job) {
+  // Already sent, only the report is outstanding: never send it again.
+  const outstanding = unreportedSends_();
+  if (outstanding[job.queueId]) {
+    flushUnreportedSends_(email, secret);
+    return;
+  }
+
+  let sent;
   try {
     // Independent window check: sender-mode uses this agent's own project
     // timezone (appsscript.json), recipient-mode uses the recipient's own tz.
@@ -127,7 +182,7 @@ function processJob_(email, secret, job) {
       ? applyTracking_(rendered.html, job.trackingId, CENTRAL_WEBAPP_URL)
       : rendered.html;
 
-    const sent = sendMessage_({
+    sent = sendMessage_({
       fromDisplayName: job.senderDisplayName,
       fromEmail: email,
       toEmail: job.recipient.email,
@@ -136,12 +191,24 @@ function processJob_(email, secret, job) {
       html: trackedHtml,
       text: rendered.text,
     });
-    callCentral_('reportSent', [email, secret, job.queueId, sent.rfcMessageId || '']);
   } catch (e) {
+    // Nothing went out — this is the only place a job is reported as failed.
     try {
       callCentral_('reportFailed', [email, secret, job.queueId, String(e.message).slice(0, 500)]);
     } catch (reportErr) {
       Logger.log('Also failed to report failure for ' + job.queueId + ': ' + reportErr.message);
     }
+    return;
+  }
+
+  // The mail is out. Record it; if that fails, remember it and retry the
+  // report — never the send.
+  try {
+    callCentral_('reportSent', [email, secret, job.queueId, sent.rfcMessageId || '']);
+  } catch (reportErr) {
+    const map = unreportedSends_();
+    map[job.queueId] = { rfc: sent.rfcMessageId || '', at: Date.now() };
+    saveUnreportedSends_(map);
+    Logger.log('Sent ' + job.queueId + ' but could not record it yet: ' + reportErr.message);
   }
 }

@@ -188,7 +188,68 @@ const TRACK_CLICKS = true;
 /** An "open" faster than this after sending is almost certainly a prefetch, not a person. */
 const OPEN_MACHINE_WINDOW_SEC = 10;
 
-const AGENT_VERSION = '0.16.0'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
+const AGENT_VERSION = '0.16.4'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
+
+/**
+ * Synthetic queue rows and the throwaway campaign status that go with them.
+ * Defined here, in the one file every project bundles, because all three
+ * projects read them: the gateway once referenced TEST_CAMPAIGN_STATUS while it
+ * was defined only in admin/, so pendingCampaignsForSender threw a
+ * ReferenceError that the agent swallowed — the per-campaign review queue
+ * silently never worked. test/qa.mjs now checks each bundle for free names.
+ *
+ * Seed sends go to our own test mailboxes, not to prospects. They are queued
+ * with a synthetic recipient id rather than a Recipients row, because there is
+ * no prospect to record — which means every lookup path has to know about them
+ * explicitly. (It didn't, originally: pollDueJobs looked the id up in
+ * Recipients, got null, and silently dropped the job, so seed sends were
+ * queued and never delivered.)
+ *
+ * A one-off test send (arbitrary address, arbitrary content, through the real
+ * render/merge/MIME/transport path) is kept distinct from a seed on purpose,
+ * because the two need DIFFERENT rules. Both skip the daily cap and the send
+ * window — neither is a prospect touch. But a seed goes to SEED_MAILBOXES, a
+ * fixed list of our own inboxes, so skipping the suppression check is
+ * harmless; a test send goes wherever the operator types, which could be
+ * someone who has unsubscribed. Test sends are suppression-checked like any
+ * real send.
+ */
+const TEST_CAMPAIGN_STATUS = 'test';
+const SEED_PREFIX = 'seed:';
+const TEST_PREFIX = 'test:';
+
+function isSeedRecipientId_(recipientId) {
+  return String(recipientId || '').indexOf(SEED_PREFIX) === 0;
+}
+
+function isTestRecipientId_(recipientId) {
+  return String(recipientId || '').indexOf(TEST_PREFIX) === 0;
+}
+
+/** A queue row that is a real touch on a prospect — not a seed, not a one-off test send. */
+function isProspectQueueRow_(queueRow) {
+  return !isSeedRecipientId_(queueRow.recipient_id) && !isTestRecipientId_(queueRow.recipient_id);
+}
+
+/** Test sends, finished campaigns and halted ones are over — nothing is left to review, approve or send. */
+function isClosedCampaignStatus_(status) {
+  return status === TEST_CAMPAIGN_STATUS || status === 'completed' || status === 'halted';
+}
+
+/**
+ * Campaign lifecycle. Writers go through transitionCampaign_ (admin/Campaign.gs)
+ * rather than assigning these strings, so a halted campaign cannot be moved
+ * back to canary and a running one cannot be re-seeded.
+ */
+const CAMPAIGN_STATUS = {
+  draft: 'draft',
+  preflight_passed: 'preflight_passed',
+  canary: 'canary',
+  running: 'running',
+  paused: 'paused',
+  completed: 'completed',
+  halted: 'halted',
+};
 
 /**
  * Which send path the agent uses — see agent/Transport.gs.

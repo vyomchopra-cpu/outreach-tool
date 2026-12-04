@@ -27,7 +27,9 @@ function tallyBy_(rows, key) {
 function getHealthSnapshot() {
   requireAdmin_();
 
-  const campaigns = readRows_('Campaigns');
+  // Throwaway test-send campaigns are not outreach; counting them diluted the
+  // reply and bounce rates this page exists to report.
+  const campaigns = readRows_('Campaigns', function (c) { return c.status !== TEST_CAMPAIGN_STATUS; });
   const recipients = readRows_('Recipients');
   const queue = readRows_('Queue');
   const senders = readRows_('Senders');
@@ -44,7 +46,7 @@ function getHealthSnapshot() {
     const todayLocal = formatInZoneViaUtilities_(now, s.timezone || 'Asia/Kolkata').slice(0, 10);
     const sentToday = queue.filter(function (q) {
       if (q.sender_email !== s.email || q.status !== 'sent' || !q.sent_at) return false;
-      if (String(q.recipient_id).indexOf('seed:') === 0) return false; // seeds are not prospect touches
+      if (!isProspectQueueRow_(q)) return false; // seeds and test sends are not prospect touches
       return formatInZoneViaUtilities_(new Date(q.sent_at), s.timezone || 'Asia/Kolkata').slice(0, 10) === todayLocal;
     }).length;
 
@@ -99,7 +101,7 @@ function getHealthSnapshot() {
   }).sort(function (a, b) { return a.id < b.id ? 1 : -1; });
 
   // --- Totals that matter for deliverability, not vanity ---
-  const sentAll = queue.filter(function (q) { return q.status === 'sent'; }).length;
+  const sentAll = queue.filter(function (q) { return q.status === 'sent' && isProspectQueueRow_(q); }).length;
   const bounced = recipients.filter(function (r) { return r.status === 'bounced'; }).length;
   const replied = recipients.filter(function (r) { return r.status === 'replied'; }).length;
 

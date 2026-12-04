@@ -127,12 +127,3 @@ function applyMerge_(source, data, options) {
   return result;
 }
 
-/** Preflight-time check: does every token in the source resolve for this recipient? */
-function mergeWillSucceed_(source, recipient, extras) {
-  try {
-    applyMerge_(source, mergeDataForRecipient_(recipient, extras));
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, error: e.message };
-  }
-}

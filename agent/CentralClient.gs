@@ -133,8 +133,13 @@ function callCentralRaw_(action, args) {
   if (!CENTRAL_WEBAPP_URL) throw new Error('CENTRAL_WEBAPP_URL is not configured (shared/Config.gs)');
   const payload = JSON.stringify({ action: action, args: args });
   let lastFailure = '';
+  // An unparseable body does not tell us the call did not happen — the 302 hop
+  // can fail AFTER the gateway handled the request. Re-sending is safe only for
+  // idempotent actions; reportFailed bumps an attempt counter and reportSignals
+  // appends rows, so those get exactly one try.
+  const maxAttempts = NON_IDEMPOTENT_ACTIONS_.indexOf(action) === -1 ? 3 : 1;
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = UrlFetchApp.fetch(CENTRAL_WEBAPP_URL, {
       method: 'post',
       contentType: 'application/json',
@@ -149,11 +154,13 @@ function callCentralRaw_(action, args) {
       return JSON.parse(text); // structured answer, success or not — done either way
     } catch (e) {
       lastFailure = 'HTTP ' + code + ', body="' + text.slice(0, 200) + '"';
-      if (attempt < 3) Utilities.sleep(attempt * 1500);
+      if (attempt < maxAttempts) Utilities.sleep(attempt * 1500);
     }
   }
-  throw new Error('Central unreachable after 3 attempts (' + action + '): ' + lastFailure);
+  throw new Error('Central unreachable after ' + maxAttempts + ' attempt(s) (' + action + '): ' + lastFailure);
 }
+
+const NON_IDEMPOTENT_ACTIONS_ = ['reportFailed', 'reportSignals'];
 
 function callCentral_(action, args) {
   const body = callCentralRaw_(action, args);

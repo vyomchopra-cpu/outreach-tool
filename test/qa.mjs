@@ -87,8 +87,13 @@ check('both transports exist and neither can read mail', () => {
 
 check('callCentral_ retries transport failures but never a structured rejection', () => {
   const src = readFileSync('agent/CentralClient.gs', 'utf8');
-  if (!/attempt\s*<\s*3|attempt\s*<=\s*3/.test(src))
+  if (!/attempt\s*<=\s*maxAttempts|attempt\s*<\s*3|attempt\s*<=\s*3/.test(src))
     throw new Error('no retry loop — the 302 -> googleusercontent hop intermittently 404s');
+  // An unparseable body does not prove the call did not happen, so actions that
+  // are not idempotent must get exactly one try or a retry double-applies them.
+  const nonIdem = src.match(/NON_IDEMPOTENT_ACTIONS_\s*=\s*\[([^\]]*)\]/);
+  if (!nonIdem || !/reportFailed/.test(nonIdem[1]) || !/reportSignals/.test(nonIdem[1]))
+    throw new Error('reportFailed and reportSignals must be listed as non-idempotent (single attempt)');
   // A structured ok:false must return immediately; retrying a business
   // rejection would turn one "Unknown sender" into three.
   const raw = src.match(/function callCentralRaw_[\s\S]*?\n\}/);
@@ -408,8 +413,12 @@ check('a blanket delegation actually permits launching', () => {
   if (!fn) throw new Error('execApprovalStatus_ not found');
   if (!/approval_mode === 'blanket'/.test(fn[0]))
     throw new Error('blanket delegations are not treated as standing approval');
-  if (!/sends_expire_at/.test(fn[0]))
+  // Expiry is decided by the one shared senderState_, which must itself look
+  // at sends_expire_at.
+  if (!/senderState_\(/.test(fn[0]))
     throw new Error('an expired window would still count as standing approval — it must not');
+  if (!/sends_expire_at/.test(readFileSync('shared/SenderState.gs', 'utf8')))
+    throw new Error('senderState_ does not look at sends_expire_at');
 
   const sched = readFileSync('admin/Schedule.gs', 'utf8');
   const gate = sched.match(/function assertLaunchGatesClear_[\s\S]*?\n\}/);
@@ -851,7 +860,11 @@ check('a test send is suppression-checked; only seeds skip it', () => {
   const gw = readFileSync('gateway/AgentApi.gs', 'utf8');
   const poll = gw.match(/function pollDueJobs[\s\S]*?\n\}/);
   if (!poll) throw new Error('pollDueJobs not found');
-  if (!/!isSeedRecipientId_\(q\.recipient_id\)[\s\S]{0,120}isSuppressed_/.test(poll[0]))
+  if (!/hydrateDueJob_\(/.test(poll[0]))
+    throw new Error('pollDueJobs no longer resolves jobs through hydrateDueJob_ — the suppression check lives there');
+  const hyd = gw.match(/function hydrateDueJob_[\s\S]*?\n\}/);
+  if (!hyd) throw new Error('hydrateDueJob_ not found');
+  if (!/!isSeedRecipientId_\(q\.recipient_id\)[\s\S]{0,120}isSuppressed_/.test(hyd[0]))
     throw new Error('the suppression skip is not narrowed to seeds only — a test send could reach a suppressed address');
 
   const admin = readFileSync('admin/TestSend.gs', 'utf8');
@@ -976,10 +989,109 @@ check('every public admin function (no trailing _) calls requireAdmin_(), except
   const src = adminFiles.map(f => readFileSync(`admin/${f}`, 'utf8')).join('\n');
   const fns = extractFunctions_(src);
   const unguarded = fns.filter(f =>
-    !f.name.endsWith('_') && !EXEMPT.has(f.name) && !f.body.includes('requireAdmin_('));
+    // Comments stripped: a "// requireAdmin_(" in a comment must not satisfy the guard.
+    !f.name.endsWith('_') && !EXEMPT.has(f.name) && !stripComments_(f.body).includes('requireAdmin_('));
   if (unguarded.length) throw new Error('missing requireAdmin_() in: ' + unguarded.map(f => f.name).join(', '));
 });
 
+check('no project bundle uses a constant or helper that bundle does not define', () => {
+  // Each Apps Script project is one flat global scope assembled by COPYING files
+  // (scripts/sync-shared.sh), so a name defined only in a different project
+  // looks fine in review and throws ReferenceError at runtime. The gateway read
+  // TEST_CAMPAIGN_STATUS, defined only in admin/, and the per-campaign review
+  // queue silently never worked — the agent swallowed the error. new Function()
+  // parses without resolving names, so it cannot see this class of bug.
+  //
+  // Checks the two shapes this codebase uses for cross-file names:
+  // SCREAMING_SNAKE constants and trailing-underscore helper calls. Built from
+  // the canonical sources rather than the synced copies, so it does not depend
+  // on sync-shared.sh having been run.
+  const files = (d) => readdirSync(d).filter(f => f.endsWith('.gs')).map(f => `${d}/${f}`);
+  const shared = files('shared');
+  const bundles = {
+    admin: [...files('admin'), ...shared],
+    agent: [...files('agent'), ...shared],
+    gateway: [...files('gateway').filter(f => f !== 'gateway/Store.gs'), ...shared, 'admin/Store.gs'],
+  };
+  // One pass, so a quote inside a comment or "//" inside a string cannot confuse the other.
+  // Regex literals are stripped too (they can contain error-code names); one is
+  // only recognised after punctuation, so division is left alone.
+  const stripAll = (s) => s.replace(
+    /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`|(?<=(?:[(,=:[!&|?{};]|\breturn)\s*)\/(?:[^\/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[gimsuy]*/g,
+    (m) => (m[0] === '/' ? '' : "''"));
+  const problems = [];
+  Object.entries(bundles).forEach(([name, list]) => {
+    const src = list.map(f => stripAll(readFileSync(f, 'utf8'))).join('\n');
+    const declared = new Set();
+    for (const m of src.matchAll(/\b(?:function|const|let|var)\s+([A-Za-z_$][\w$]*)/g)) declared.add(m[1]);
+    const used = new Set();
+    for (const m of src.matchAll(/(?<![\w$.])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b(?!\s*:)/g)) used.add(m[1]);
+    for (const m of src.matchAll(/(?<![\w$.])([A-Za-z]\w*_)\s*\(/g)) used.add(m[1]);
+    const missing = [...used].filter(n => !declared.has(n));
+    if (missing.length) problems.push(`${name}: ${missing.sort().join(', ')}`);
+  });
+  if (problems.length) throw new Error('undefined in bundle — ' + problems.join(' | '));
+});
+check('editing a draft clears the sender approval, and launch needs preflight_passed', () => {
+  // The gateway lets a sender approve a DRAFT. If an edit kept that approval, an
+  // exec could approve v1, an operator rewrite the body, and the launch gate
+  // would honour an approval for content the exec never saw.
+  const camp = readFileSync('admin/Campaign.gs', 'utf8');
+  const save = camp.match(/function saveCampaignDraft[\s\S]*?\n\}/);
+  if (!save || !/exec_approved_by:\s*''/.test(save[0]) || !/exec_approved_at:\s*''/.test(save[0]))
+    throw new Error('saveCampaignDraft does not clear exec_approved_by/at');
+  const gate = readFileSync('admin/Schedule.gs', 'utf8').match(/function assertLaunchGatesClear_[\s\S]*?\n\}/);
+  if (!gate || !/CAMPAIGN_STATUS\.preflight_passed/.test(gate[0]))
+    throw new Error('assertLaunchGatesClear_ does not require preflight_passed');
+  const seed = camp.match(/function markSeedPassed[\s\S]*?\n\}/);
+  if (!seed || !/transitionCampaign_\(/.test(seed[0]))
+    throw new Error('markSeedPassed writes status directly instead of through transitionCampaign_');
+});
+check('a send that went out is never reported as failed, and reports are bound to their sender', () => {
+  const sender = readFileSync('agent/Sender.gs', 'utf8');
+  const job = sender.match(/function processJob_[\s\S]*?\n\}/);
+  if (!job) throw new Error('processJob_ not found');
+  // reportFailed must be reachable only from the catch around the SEND, not from
+  // a catch that also wraps reportSent.
+  const sendIdx = job[0].indexOf('sendMessage_(');
+  const reportSentIdx = job[0].indexOf("callCentral_('reportSent'");
+  const failedIdx = job[0].indexOf("callCentral_('reportFailed'");
+  if (sendIdx < 0 || reportSentIdx < 0 || failedIdx < 0) throw new Error('processJob_ no longer has send/reportSent/reportFailed');
+  if (!(failedIdx < reportSentIdx))
+    throw new Error('reportFailed comes after reportSent — a failed report would mark a delivered send as failed');
+  if (!/UNREPORTED_SENDS/.test(sender))
+    throw new Error('no stash for sends whose report failed — the retry would send the mail twice');
+  const gw = readFileSync('gateway/AgentApi.gs', 'utf8');
+  ['reportSent', 'reportFailed'].forEach(function (fn) {
+    const body = gw.match(new RegExp('function ' + fn + '[\\s\\S]*?\\n\\}'));
+    if (!body || !/q\.sender_email\s*!==\s*email/.test(body[0]))
+      throw new Error(fn + ' does not check the queue row belongs to the calling sender');
+  });
+});
+check('pollDueJobs filters ineligible rows before applying the allowance', () => {
+  const poll = readFileSync('gateway/AgentApi.gs', 'utf8').match(/function pollDueJobs[\s\S]*?\n\}/);
+  if (!poll) throw new Error('pollDueJobs not found');
+  if (/prospects\.slice\(0,\s*allowance\)/.test(poll[0]))
+    throw new Error('pollDueJobs slices to the allowance before eligibility — dropped rows would starve the queue');
+  if (!/hydrateDueJob_\(/.test(poll[0]) || !/prospectsTaken\s*>=\s*allowance/.test(poll[0]))
+    throw new Error('pollDueJobs does not apply the allowance to eligible rows');
+});
+check('campaign HTML is never rendered unsandboxed, and row buttons carry no inline handlers built from data', () => {
+  // Campaign HTML is operator-authored. In an unsandboxed div or iframe it runs
+  // script on a page that can call decideMyCampaign / admin functions.
+  const dash = readFileSync('agent/ui/Dashboard.html', 'utf8');
+  if (/class="body-preview">'\s*\+\s*c\.html/.test(dash) || !/<iframe class="body-preview" sandbox srcdoc=/.test(dash))
+    throw new Error('Dashboard renders campaign HTML outside a sandboxed iframe');
+  if (!/id="previewFrame" sandbox>/.test(readFileSync('admin/ui/Compose.html', 'utf8')))
+    throw new Error('the console preview iframe is not sandboxed');
+  // Entities are decoded before inline JS runs, so escaping cannot make an
+  // onclick built from data safe — it has to be a data-* attribute.
+  ['admin/ui/Index.html', 'agent/ui/Dashboard.html'].forEach(function (f) {
+    const src = readFileSync(f, 'utf8');
+    if (/onclick=\\?"[^"]*\(\\?'' \+ esc\(/.test(src.replace(/\s+/g, ' ')) || /onclick="\w+\(\\'/.test(src))
+      throw new Error(f + ' builds an inline onclick from data');
+  });
+});
 check('every function in gateway/AgentApi.gs is sender-gated by requireSender_(), except the pre-registration paths', () => {
   // Two kinds of deliberate exception, both for the same structural reason:
   // there is no Senders row to check a secret against yet.

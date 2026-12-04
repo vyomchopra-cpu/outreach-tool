@@ -14,8 +14,6 @@
  * mostly prove that the parallel path works.
  */
 
-const TEST_CAMPAIGN_STATUS = 'test';
-
 /**
  * Queues one message. The agent picks it up on its next poll (about a
  * minute), so this returns immediately rather than blocking on delivery —
@@ -75,7 +73,7 @@ function sendTestEmail(senderEmail, toEmail, subject, html) {
   appendRow_('Queue', {
     id: campaignId + '-0',
     campaign_id: campaignId,
-    recipient_id: 'test:' + to,
+    recipient_id: TEST_PREFIX + to,
     sender_email: sender,
     due_at_utc: new Date(),
     status: 'pending',

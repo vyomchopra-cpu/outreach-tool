@@ -11,12 +11,12 @@
  * doesn't restart day/slot numbering from zero).
  */
 function scheduleForSender_(campaign, senderEmail, recipients) {
-  const senderRow = findRow_('Senders', senderEmail);
-  if (!senderRow) {
-    throw new Error('Sender ' + senderEmail + ' has not completed onboarding (no Senders row) — see docs/BUILD_ORDER.md Stage 4');
-  }
-  if (senderRow.status !== 'active') {
-    throw new Error('Sender ' + senderEmail + ' is not active (status: ' + senderRow.status + ')');
+  // senderState_ also covers an expired delegation window. Scheduling against a
+  // lapsed one queued jobs the agent would then refuse on every poll.
+  const state = senderState_(findRow_('Senders', senderEmail));
+  if (!state.canSend) {
+    throw new Error('Sender ' + senderEmail + ' cannot send — ' + state.reason
+      + (state.exists ? '' : ' — see docs/BUILD_ORDER.md Stage 4'));
   }
 
   const alreadyQueued = readRows_('Queue', function (q) {
@@ -94,6 +94,11 @@ function scheduleRecipients_(campaign, recipients) {
 }
 
 function assertLaunchGatesClear_(campaign) {
+  // Only a campaign that has been through preflight and a seed pass may launch.
+  // Without this a halted or already-running campaign could be re-launched.
+  if (campaign.status !== CAMPAIGN_STATUS.preflight_passed) {
+    throw new Error('Campaign is ' + campaign.status + ' — it must be preflight_passed (preflight + seed pass) to launch');
+  }
   const preflight = runPreflight_(campaign);
   if (!preflight.ok) {
     throw new Error('Preflight failing: ' + preflight.checks.filter(function (c) { return !c.ok && c.blocking !== false; }).map(function (c) { return c.name; }).join(', '));
@@ -123,7 +128,7 @@ function launchCampaignCanary(campaignId) {
 
   const canary = queued.slice(0, 5);
   scheduleRecipients_(campaign, canary);
-  updateRow_('Campaigns', campaignId, { status: 'canary' });
+  transitionCampaign_(campaignId, [CAMPAIGN_STATUS.preflight_passed], CAMPAIGN_STATUS.canary);
   logEvent_(admin, 'admin_action', { campaignId: campaignId, detail: { action: 'launch_canary', count: canary.length } });
 }
 
@@ -131,13 +136,12 @@ function launchCampaignCanary(campaignId) {
 function releaseCanary(campaignId) {
   const admin = requireAdmin_();
   const campaign = getCampaign(campaignId);
-  if (campaign.status !== 'canary') throw new Error('Campaign is not in canary status (is: ' + campaign.status + ')');
+  if (campaign.status !== CAMPAIGN_STATUS.canary) throw new Error('Campaign is not in canary status (is: ' + campaign.status + ')');
 
   const remaining = readRows_('Recipients', function (r) { return r.campaign_id === campaignId && r.status === 'queued'; });
   const lastDue = scheduleRecipients_(campaign, remaining);
 
-  updateRow_('Campaigns', campaignId, {
-    status: 'running',
+  transitionCampaign_(campaignId, [CAMPAIGN_STATUS.canary], CAMPAIGN_STATUS.running, {
     canary_released_at: new Date(),
     projected_completion: lastDue ? lastDue.toISOString().slice(0, 10) : campaign.projected_completion,
   });

@@ -64,10 +64,15 @@ function sendMessage_(opts) {
   const transport = activeTransport_();
   if (transport === 'advanced') {
     const sent = sendMail_(opts);                       // agent/GmailApi.gs
+    // Best effort: the message is already out, so failing to read back its
+    // RFC id must not turn a delivered send into a reported failure. A blank id
+    // only costs reply matching for this one message.
+    let rfcMessageId = '';
+    try { rfcMessageId = getRfcMessageId_(sent.id) || ''; } catch (e) { Logger.log('RFC id lookup failed: ' + e.message); }
     return {
       transport: 'advanced',
       gmailMessageId: sent.id,
-      rfcMessageId: getRfcMessageId_(sent.id) || '',
+      rfcMessageId: rfcMessageId,
     };
   }
   return sendViaMailApp_(opts);

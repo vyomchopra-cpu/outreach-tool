@@ -9,6 +9,27 @@ function newCampaignId_() {
 }
 
 /**
+ * The one place a campaign's status changes. Every writer used to set the
+ * string directly, so nothing stopped a halted campaign being moved back to
+ * 'canary' or a running one back to 'preflight_passed'.
+ *
+ * Read-check-write rather than a true compare-and-set: updateRow_ takes its
+ * own lock and Apps Script locks are not re-entrant, so holding one here would
+ * deadlock. With a handful of operators the window is a few milliseconds; a
+ * real CAS arrives with the Store batch primitives.
+ */
+function transitionCampaign_(campaignId, allowedFrom, to, patch) {
+  const current = findRow_('Campaigns', campaignId);
+  if (!current) throw new Error('No such campaign: ' + campaignId);
+  if (allowedFrom.indexOf(current.status) === -1) {
+    throw new Error('Campaign ' + campaignId + ' is ' + current.status + ' — this step needs it to be '
+      + allowedFrom.join(' or '));
+  }
+  updateRow_('Campaigns', campaignId, Object.assign({}, patch || {}, { status: to }));
+  return current.status;
+}
+
+/**
  * '' means auto-space: the scheduler spreads the day's cap evenly across the
  * send window with jitter, which is what a real campaign should almost always
  * do. An explicit interval overrides that with a fixed gap — useful for a
@@ -70,8 +91,14 @@ function saveCampaignDraft(campaignId, input) {
     sender_pool: (input.senderPool || []).join(','),
     tz_mode: input.tzMode === 'recipient' ? 'recipient' : 'sender',
     interval_minutes: normalizeInterval_(input.intervalMinutes),
-    // editing invalidates any prior seed pass — must re-seed before launch
+    // Editing invalidates any prior seed pass — must re-seed before launch —
+    // AND any prior sender approval. The gateway lets a sender approve a draft,
+    // so without this an exec could approve version 1, an operator could then
+    // rewrite the body, and the launch gate would still honour the stale
+    // approval for content the exec never saw.
     seed_passed_at: '',
+    exec_approved_by: '',
+    exec_approved_at: '',
   };
   updateRow_('Campaigns', campaignId, patch);
   logEvent_(admin, 'config_change', { campaignId: campaignId, detail: { action: 'edit_draft' } });
@@ -211,7 +238,7 @@ function enqueueSeedSend(campaignId) {
     appendRow_('Queue', {
       id: campaignId + '-seed-' + runTag + '-' + i,
       campaign_id: campaignId,
-      recipient_id: 'seed:' + seedEmail,
+      recipient_id: SEED_PREFIX + seedEmail,
       sender_email: senderPool[0],
       due_at_utc: new Date(),
       status: 'pending',
@@ -232,6 +259,9 @@ function enqueueSeedSend(campaignId) {
  */
 function markSeedPassed(campaignId) {
   const admin = requireAdmin_();
-  updateRow_('Campaigns', campaignId, { seed_passed_at: new Date(), status: 'preflight_passed' });
+  // Only a campaign still being prepared can "pass the seed". Unguarded, this
+  // dragged a running, paused or halted campaign back to preflight_passed.
+  transitionCampaign_(campaignId, [CAMPAIGN_STATUS.draft, CAMPAIGN_STATUS.preflight_passed],
+    CAMPAIGN_STATUS.preflight_passed, { seed_passed_at: new Date() });
   logEvent_(admin, 'admin_action', { campaignId: campaignId, detail: { action: 'mark_seed_passed' } });
 }

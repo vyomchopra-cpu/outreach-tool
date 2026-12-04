@@ -233,9 +233,7 @@ function denyDelegation(token, assertedEmail) {
  */
 function senderSelfStatus(email, secret) {
   const sender = requireSender_(email, secret);
-  const now = new Date();
-  const expiresAt = sender.sends_expire_at ? new Date(sender.sends_expire_at) : null;
-  const expired = !!expiresAt && expiresAt <= now;
+  const state = senderState_(sender);
 
   const sent = readRows_('Queue', function (q) {
     return q.sender_email === email && q.status === 'sent';
@@ -253,9 +251,9 @@ function senderSelfStatus(email, secret) {
     .forEach(function (r) { operators[r.requested_by] = true; });
 
   return {
-    canSend: sender.status === 'active' && !expired,
-    expiresAt: expiresAt ? expiresAt.toISOString() : null,
-    daysLeft: (!expired && expiresAt) ? Math.ceil((expiresAt - now) / 86400000) : null,
+    canSend: state.canSend,
+    expiresAt: state.expiresAt ? state.expiresAt.toISOString() : null,
+    daysLeft: state.daysLeft,
     sentCount: sent.length,
     lastSentAt: lastSentAt ? lastSentAt.toISOString() : null,
     operators: Object.keys(operators),
@@ -285,7 +283,7 @@ function pendingCampaignsForSender(email, secret) {
   if (!wantsReview) return { wantsReview: false, campaigns: [] };
 
   const campaigns = readRows_('Campaigns', function (c) {
-    if (c.status === TEST_CAMPAIGN_STATUS || c.status === 'completed' || c.status === 'halted') return false;
+    if (isClosedCampaignStatus_(c.status)) return false;
     if (c.exec_approved_at) return false;
     return String(c.sender_pool || '').split(',').indexOf(email) !== -1;
   });
@@ -339,6 +337,7 @@ function decideCampaignAsSender(email, secret, campaignId, approve, note) {
   if (String(c.sender_pool || '').split(',').indexOf(email) === -1) {
     throw new Error('This campaign does not send under your name');
   }
+  if (isClosedCampaignStatus_(c.status)) throw new Error('This campaign is ' + c.status + ' — there is nothing left to decide');
   if (c.exec_approved_at) throw new Error('This campaign was already approved by ' + c.exec_approved_by);
 
   if (approve) {
@@ -409,29 +408,8 @@ function heartbeat(email, secret, agentVersion, capabilities) {
  * Recipients, got null, and silently dropped the job, so seed sends were
  * queued and never delivered.)
  */
-const SEED_PREFIX = 'seed:';
-
-/**
- * A one-off test send: arbitrary address, arbitrary content, sent through the
- * real render/merge/MIME/transport path so that "it worked" means something.
- *
- * Kept distinct from seed: on purpose, because the two need DIFFERENT rules
- * and collapsing them would be a real bug. Both skip the daily cap and the
- * send window — neither is a prospect touch. But a seed goes to SEED_MAILBOXES,
- * a fixed list of our own inboxes, so skipping the suppression check is
- * harmless; a test send goes wherever the operator types, which could be
- * someone who has unsubscribed. Test sends are suppression-checked like any
- * real send.
- */
-const TEST_PREFIX = 'test:';
-
-function isSeedRecipientId_(recipientId) {
-  return String(recipientId || '').indexOf(SEED_PREFIX) === 0;
-}
-
-function isTestRecipientId_(recipientId) {
-  return String(recipientId || '').indexOf(TEST_PREFIX) === 0;
-}
+// SEED_PREFIX, TEST_PREFIX, TEST_CAMPAIGN_STATUS and the isSeed/isTest helpers
+// live in shared/Config.gs — see the note there.
 
 /** Neither seed nor test is a prospect touch, so neither consumes the cap or waits for the window. */
 function isSyntheticRecipientId_(recipientId) {
@@ -498,21 +476,27 @@ function pollDueJobs(email, secret) {
   // allowance and, on the agent side, the send window — a render check or a
   // test to a known address at 9pm harms nobody, and making one wait until
   // tomorrow morning would make verifying anything impractical.
-  const synthetic = due.filter(function (q) { return isSyntheticRecipientId_(q.recipient_id); });
-  const prospects = due.filter(function (q) { return !isSyntheticRecipientId_(q.recipient_id); });
-
-  return synthetic.concat(prospects.slice(0, allowance)).map(function (q) {
+  // Eligibility is decided BEFORE the allowance is applied. Slicing first meant
+  // rows that were then dropped (suppressed recipient, halted campaign) still
+  // used up the sender's allowance and stayed at the head of the queue — so a
+  // few ineligible rows could starve every real send behind them, forever.
+  const eligible = [];
+  let prospectsTaken = 0;
+  for (let i = 0; i < due.length; i++) {
+    const q = due[i];
     const isSynthetic = isSyntheticRecipientId_(q.recipient_id);
-    const recipient = isSynthetic ? syntheticSeedRecipient_(q.recipient_id) : findRow_('Recipients', q.recipient_id);
-    const campaign = findRow_('Campaigns', q.campaign_id);
-    if (!recipient) return null;
+    if (!isSynthetic && prospectsTaken >= allowance) continue; // synthetic rows still pass
+    const job = hydrateDueJob_(q);
+    if (!job) continue;
+    if (!isSynthetic) prospectsTaken++;
+    eligible.push(job);
+  }
 
-    // Suppression is skipped ONLY for seeds, which go to SEED_MAILBOXES — a
-    // fixed list of our own inboxes. A test send goes wherever the operator
-    // typed, so it is checked exactly like a real send: someone who has
-    // unsubscribed must not receive mail because it was labelled a test.
-    if (!isSeedRecipientId_(q.recipient_id)
-      && (recipient.status === 'suppressed' || isSuppressed_(recipient.email))) return null;
+  return eligible.map(function (job) {
+    const q = job.q;
+    const isSynthetic = isSyntheticRecipientId_(q.recipient_id);
+    const recipient = job.recipient;
+    const campaign = job.campaign;
 
     // Minted at hand-out, not at queue time, and persisted so an open weeks
     // later still resolves. Generated here rather than on the agent because
@@ -533,17 +517,57 @@ function pollDueJobs(email, secret) {
       skipSendWindow: isSynthetic,
       trackingId: trackingId || '',
     };
-  }).filter(Boolean);
+  });
+}
+
+/**
+ * Resolves one due Queue row to everything the agent needs, or null if it must
+ * not go out right now. A suppressed prospect's row is cancelled rather than
+ * left to be re-checked on every poll; a halted, paused or finished campaign's
+ * rows are left pending so a resume picks them up.
+ */
+function hydrateDueJob_(q) {
+  const campaign = findRow_('Campaigns', q.campaign_id);
+  if (!campaign) return null;
+  const isSynthetic = isSyntheticRecipientId_(q.recipient_id);
+  // A test send's own campaign carries status 'test', which is by definition
+  // sendable; everything else must be live.
+  if (campaign.status !== TEST_CAMPAIGN_STATUS
+    && (isClosedCampaignStatus_(campaign.status) || campaign.status === CAMPAIGN_STATUS.paused)) return null;
+
+  const recipient = isSynthetic ? syntheticSeedRecipient_(q.recipient_id) : findRow_('Recipients', q.recipient_id);
+  if (!recipient) return null;
+
+  // Suppression is skipped ONLY for seeds, which go to SEED_MAILBOXES — a
+  // fixed list of our own inboxes. A test send goes wherever the operator
+  // typed, so it is checked exactly like a real send: someone who has
+  // unsubscribed must not receive mail because it was labelled a test.
+  if (!isSeedRecipientId_(q.recipient_id)
+    && (recipient.status === 'suppressed' || isSuppressed_(recipient.email))) {
+    updateRowAt_('Queue', q._row, { status: 'cancelled', error: 'suppressed' });
+    return null;
+  }
+  return { q: q, recipient: recipient, campaign: campaign };
 }
 
 function reportSent(email, secret, queueId, gmailMessageId) {
   requireSender_(email, secret);
   const q = findRow_('Queue', queueId);
   if (!q) throw new Error('No such queue row: ' + queueId);
+  // A sender may only report on its own jobs. requireSender_ proves who is
+  // calling, not that this row is theirs.
+  if (q.sender_email !== email) throw new Error('Queue row ' + queueId + ' does not belong to ' + email);
   if (q.status === 'sent') return; // idempotent — already recorded, agent retried the report
   updateRowAt_('Queue', q._row, { status: 'sent', sent_at: new Date(), sent_message_id: gmailMessageId });
   // Seed rows have no Recipients row to update — updateRow_ would throw.
-  if (!isSyntheticRecipientId_(q.recipient_id)) updateRow_('Recipients', q.recipient_id, { status: 'sent' });
+  // And only a recipient still waiting is moved to 'sent': a reply, bounce or
+  // unsubscribe that landed before this report must not be written over.
+  if (!isSyntheticRecipientId_(q.recipient_id)) {
+    const r = findRow_('Recipients', q.recipient_id);
+    if (r && (r.status === 'queued' || r.status === 'scheduled' || r.status === 'failed')) {
+      updateRow_('Recipients', q.recipient_id, { status: 'sent' });
+    }
+  }
   logEvent_(email, 'send', { campaignId: q.campaign_id, recipientId: q.recipient_id, senderEmail: email, detail: { queueId: queueId } });
 }
 
@@ -633,6 +657,10 @@ function reportFailed(email, secret, queueId, errorMessage) {
   requireSender_(email, secret);
   const q = findRow_('Queue', queueId);
   if (!q) throw new Error('No such queue row: ' + queueId);
+  if (q.sender_email !== email) throw new Error('Queue row ' + queueId + ' does not belong to ' + email);
+  // A row that already went out (or was cancelled) must never be reopened or
+  // overwritten with 'failed' — the mail exists whatever the late report says.
+  if (q.status === 'sent' || q.status === 'cancelled') return;
   const attempts = (q.attempts || 0) + 1;
   if (attempts >= GOVERNANCE.maxSendAttempts) {
     updateRowAt_('Queue', q._row, { status: 'failed', attempts: attempts, error: errorMessage });

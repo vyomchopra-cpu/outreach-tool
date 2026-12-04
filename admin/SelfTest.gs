@@ -53,7 +53,6 @@ function safeProbe_(name, fn) {
 /** Every tab named in SCHEMA exists with the right headers, in the right order. */
 function probeSchema_() {
   return safeProbe_('Sheet structure', function () {
-    const ss = null; // Store.gs owns SpreadsheetApp; go through it, never around it.
     const missing = [];
     Object.keys(SCHEMA).forEach(function (tab) {
       try {
@@ -217,7 +216,7 @@ function probeSuppressionIntegrity_() {
         email = r ? r.email : '';
       }
       // Seeds go to our own mailboxes and are exempt by design.
-      if (email && rid.indexOf('seed:') !== 0 && isSuppressed_(email)) {
+      if (email && !isSeedRecipientId_(rid) && isSuppressed_(email)) {
         offenders.push(q.id + ' -> ' + email);
       }
     });
@@ -393,7 +392,7 @@ function cancelSuppressedQueueRows_() {
   let n = 0;
   readRows_('Queue', function (q) { return q.status === 'pending'; }).forEach(function (q) {
     const rid = String(q.recipient_id || '');
-    if (rid.indexOf('seed:') === 0) return;
+    if (isSeedRecipientId_(rid)) return;
     let email = '';
     if (rid.indexOf(':') !== -1) {
       email = rid.slice(rid.indexOf(':') + 1);
