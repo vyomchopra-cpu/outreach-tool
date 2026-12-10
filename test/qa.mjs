@@ -1175,6 +1175,80 @@ check('bulk invites go through the single-request path and are capped', () => {
   if (!/BULK_INVITE_MAX/.test(fn[0]) || !/getRemainingDailyQuota/.test(fn[0])) throw new Error('bulk has no size cap or mail-quota check');
   if (!/emailDelegationInvite\([^)]*true/.test(fn[0])) throw new Error('bulk should skip the per-invite cc copy');
 });
+check('HTML upload keeps the body, drops what must not ship, and warns about what will not survive email', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync('shared/HtmlImport.gs', 'utf8'), ctx);
+  const doc = '﻿<!DOCTYPE html><html><head><title>t</title><meta charset="utf-8">'
+    + '<style>.x{color:red}</style><script>alert(1)</script></head>'
+    + '<body onload="steal()" style="margin:0"><table width="800"><tr><td style="padding:8px">'
+    + '<p onclick="x()">Hi {{firstName}}</p><a href="javascript:evil()">a</a>'
+    + '<a href="https://example.com/b">b</a><img src="https://e.com/i.png">'
+    + '<iframe src="https://e.com"></iframe><form><input name="q"></form>'
+    + '<script>alert(2)</script></td></tr></table></body></html>';
+  const out = ctx.importEmailHtml_(doc);
+  const f = out.fragment;
+  ['<html', '<head', '<body', '<title', '<style', '<script', '<iframe', '<form', '<input', 'onclick', 'onload', 'javascript:', 'alert(']
+    .forEach(function (bad) { if (f.toLowerCase().includes(bad)) throw new Error('survived cleaning: ' + bad); });
+  if (!f.includes('Hi {{firstName}}') || !f.includes('padding:8px') || !f.includes('https://example.com/b'))
+    throw new Error('lost real body content or inline styles: ' + f.slice(0, 120));
+  const w = out.warnings.join(' | ');
+  ['<style> block', '800px', '1 image', '{{unsubscribe}}'].forEach(function (needle) {
+    if (!w.includes(needle)) throw new Error('missing warning about ' + needle + ' — got: ' + w);
+  });
+  // A bare fragment passes through unchanged, and an empty result is reported, not hidden.
+  if (ctx.importEmailHtml_('<p>Hi</p>').fragment !== '<p>Hi</p>') throw new Error('a plain fragment was altered');
+  if (!ctx.importEmailHtml_('<script>x</script>').warnings.join(' ').includes('Nothing was left'))
+    throw new Error('an all-script file did not warn that nothing was left');
+});
+check('campaign requests: rows from the real form become drafts, and nothing here writes', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync('admin/Requests.gs', 'utf8'), ctx);
+  const headers = ['Timestamp', 'Email Address', 'Your name', 'Your team', 'Product / business line', 'Channel',
+    'Target market / geography', 'What do you want this campaign to achieve?', 'Where are you at right now?',
+    'Contact list link(s)', 'Email copy / HTML', 'Preferred sender (optional)', 'Ideal launch date (optional)',
+    'Anything else we should know? (optional)', 'Ideal launch date (optional)'];
+  // The form repeats a question per path; the later copy must not shadow the first non-empty one.
+  const dupe = ctx.requestRowToObject_(['A', 'B', 'A'], ['', 'x', 'later']);
+  if (dupe.A !== 'later' || dupe.B !== 'x') throw new Error('duplicate headers should take the first non-empty value: ' + JSON.stringify(dupe));
+
+  // Mimi's real row: a subject line and a Drive link, no pasted copy.
+  const mimi = ['11/19/2026 16:01:31', 'mimi.ralph@moveinsync.com', 'Mimi', 'Marketing', 'MoveInSync (MIS)', 'Email',
+    'India - Cold & TAM', 'Reactivation/Awareness - 1491 contacts', 'I have everything ready (contacts + messaging)',
+    'https://drive.google.com/open?id=1czr0BR2L8P5QAwhPI0crRv5tDU1otHNH',
+    'Subject Line: Your Enterprise Runs on AI. With MoveInSync, Your Commute Can Too.\n\nhttps://drive.google.com/file/d/1z1JJvS1caJeyQKhl3tiDGGZoMjvKwJxK/view?usp=drive_link',
+    '', '', 'Pls send today', '11/19/2026'];
+  const senders = [{ email: 'vyom.chopra@moveinsync.com', display_name: 'Vyom Chopra' }];
+  const r = ctx.normalizeRequest_(ctx.requestRowToObject_(headers, mimi), senders);
+  if (r.ref !== '11/19/2026 16:01:31|mimi.ralph@moveinsync.com') throw new Error('unstable request ref: ' + r.ref);
+  if (!r.emailChannel || !r.ready) throw new Error('an Email / "everything ready" request was mis-classified');
+  if (r.contactLinks.length !== 1 || r.copyLinks.length !== 1) throw new Error('Drive links were not extracted');
+  if (r.draft.subject !== 'Your Enterprise Runs on AI. With MoveInSync, Your Commute Can Too.') throw new Error('subject line not extracted: ' + r.draft.subject);
+  if (r.draft.body !== '') throw new Error('a subject + link must not become a body');
+  if (!/India - Cold & TAM/.test(r.draft.name)) throw new Error('campaign name should carry the market: ' + r.draft.name);
+  if (r.launchDate !== '11/19/2026') throw new Error('launch date lost');
+
+  // A LinkedIn-only request is flagged so nobody emails off it by accident.
+  const li = ctx.normalizeRequest_(ctx.requestRowToObject_(headers, ['11/11/2026 12:35:58', 'Vyom2724@gmail.com', 'vy', 'Marketing',
+    'MoveInSync (MIS)', 'LinkedIn', 'usa', 'book calls.', 'I only have an idea - I need help shaping it', '', 'hi']), senders);
+  if (li.emailChannel) throw new Error('a LinkedIn-only request was treated as an email request');
+  if (li.ready) throw new Error('"only an idea" was treated as ready');
+
+  // Pasted copy becomes escaped paragraphs with an unsubscribe line; markup in it must not survive as markup.
+  const body = ctx.copyToDraftBody_('Hello team,\n\nWe run <b>commute</b> programmes & more.\nSecond line.');
+  if (!body.includes('{{unsubscribe}}') || !body.includes('&lt;b&gt;commute&lt;/b&gt; programmes &amp; more.<br>Second line.'))
+    throw new Error('pasted copy was not escaped into paragraphs: ' + body);
+
+  if (ctx.matchPreferredSender_('Vyom Chopra please', senders) !== 'vyom.chopra@moveinsync.com') throw new Error('preferred sender not matched by name');
+  if (ctx.matchPreferredSender_('someone else', senders) !== '') throw new Error('matched a sender it should not have');
+
+  // Read-only by construction.
+  const src = readFileSync('admin/Requests.gs', 'utf8');
+  if (/\.(?:setValue|setValues|appendRow|deleteRow|clear)\(/.test(src) || /appendRow_|updateRow_/.test(src.replace(/\/\*[\s\S]*?\*\//g, '')))
+    throw new Error('Requests.gs writes — it must only read the request sheet');
+  if (/DriveApp|UrlFetchApp/.test(src.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '')))
+    throw new Error('Requests.gs must not fetch Drive files (that would need a broad Drive scope)');
+  if (!/function readExternalTab_/.test(readFileSync('admin/Store.gs', 'utf8'))) throw new Error('external reads must live in Store.gs');
+});
 check('every function in gateway/AgentApi.gs is sender-gated by requireSender_(), except the pre-registration paths', () => {
   // Two kinds of deliberate exception, both for the same structural reason:
   // there is no Senders row to check a secret against yet.

@@ -1,5 +1,18 @@
 <!-- Steps 1-3: compose, preview, test send. Included by ui/Index.html. -->
 <div class="card">
+  <h2><span class="num">0</span> Start from a request</h2>
+  <div class="hint">
+    People ask for campaigns through the request form. Pick one to pre-fill the name,
+    subject, sender and any copy they wrote, and to see the links to their contact list
+    and email file. Nothing is imported or sent from here — you still upload the CSV
+    (Audience) and HTML (below), then run preflight and a test send.
+  </div>
+  <button id="btnLoadRequests" class="secondary">Load requests</button>
+  <div id="requestStatus" class="msg"></div>
+  <div id="requestList" style="margin-top:10px"></div>
+  <div id="requestContext" style="display:none;margin-top:12px"></div>
+</div>
+<div class="card">
   <h2><span class="num">1</span> Compose</h2>
   <div class="hint">Merge tags pull from your CSV columns. <code>{{token}}</code> inserts text safely; <code>{{{token}}}</code> inserts a column's raw HTML.</div>
   <div class="cols">
@@ -44,6 +57,12 @@
     <div>
       <label>Body — HTML <span class="hint">inline styles only; Gmail strips &lt;style&gt;</span></label>
       <textarea id="bodySource" placeholder="&lt;p&gt;Hi {{firstName}},&lt;/p&gt;"></textarea>
+      <div style="margin-top:8px">
+        <label style="margin:0">Or upload an HTML file <span class="hint">replaces the body; scripts, forms and head content are removed</span></label>
+        <input type="file" id="htmlFile" accept=".html,.htm,text/html">
+        <div id="htmlStatus" class="msg"></div>
+        <div id="htmlWarnings"></div>
+      </div>
       <div class="hint" style="margin-top:6px">Must contain <code>{{unsubscribe}}</code> — preflight blocks without it.</div>
       <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
         <select id="templatePick" style="flex:1">

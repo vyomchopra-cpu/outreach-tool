@@ -70,6 +70,7 @@ function createCampaign(input) {
     interval_minutes: normalizeInterval_(input.intervalMinutes),
     track_opens: trackingFlag_(input.trackOpens, TRACK_OPENS),
     track_clicks: trackingFlag_(input.trackClicks, TRACK_CLICKS),
+    request_ref: String(input.requestRef || ''),
     created_by: admin,
     created_at: new Date(),
     exec_approved_by: '',

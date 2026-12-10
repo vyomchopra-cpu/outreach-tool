@@ -12,7 +12,7 @@ const SCHEMA = {
   Campaigns: ['id', 'name', 'status', 'subject', 'preheader', 'body_source', 'sender_pool',
     'tz_mode', 'send_window', 'interval_minutes', 'created_by', 'created_at',
     'exec_approved_by', 'exec_approved_at', 'seed_passed_at', 'canary_released_at',
-    'projected_completion', 'track_opens', 'track_clicks'],
+    'projected_completion', 'track_opens', 'track_clicks', 'request_ref'],
   Recipients: ['id', 'campaign_id', 'email', 'first_name', 'last_name', 'company', 'title',
     'recipient_tz', 'custom', 'assigned_sender', 'status', 'status_reason', 'verify_status'],
   Queue: ['id', 'campaign_id', 'recipient_id', 'sender_email', 'due_at_utc', 'status',
@@ -67,6 +67,20 @@ const SCHEMA = {
   Tracking: ['ts', 'kind', 'campaign_id', 'recipient_id', 'sender_email',
     'url', 'user_agent', 'machine_suspected'],
 };
+
+/**
+ * One tab of a DIFFERENT spreadsheet, as raw header + rows — used to read the
+ * campaign-request form's responses. Lives here because this is the only file
+ * that touches SpreadsheetApp. Read-only by construction: it returns values and
+ * offers no way to write back to that sheet.
+ */
+function readExternalTab_(spreadsheetId, tabName) {
+  const sheet = SpreadsheetApp.openById(spreadsheetId).getSheetByName(tabName);
+  if (!sheet) throw new Error('Tab "' + tabName + '" was not found in the request sheet');
+  const values = sheet.getDataRange().getValues();
+  if (values.length < 1) return { headers: [], rows: [] };
+  return { headers: values[0].map(String), rows: values.slice(1) };
+}
 
 /** Bootstraps any missing tab with its header row. Idempotent — safe to call every deploy. */
 function ensureSchema_() {

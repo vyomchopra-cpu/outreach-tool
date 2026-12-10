@@ -12,6 +12,22 @@ belongs in the commit message and the file it touched, not here.
 
 ---
 
+## [0.18.0] — 2026-12-10
+
+### Added
+- **Start from a request.** Compose now opens with the campaign request form's
+  answers. Pick one and it pre-fills the campaign name, the subject line if the
+  requester wrote one, any copy they pasted, and the sender they asked for. It
+  shows who asked, their goal, launch date and notes, and links to the contact
+  list and email files they pointed at. Requests that already have a campaign
+  say so, and LinkedIn-only requests are flagged. This only reads the form's
+  response sheet — nothing is imported or sent from it.
+- **Upload an HTML file** as the email body. A full HTML document from a design
+  tool is reduced to its body, with scripts, frames, forms and event handlers
+  removed. You are warned about what will not survive email: a `<style>` block,
+  flex or grid layout, fixed widths over 600px, images, extra links, a missing
+  unsubscribe line, and size close to Gmail's clipping point.
+
 ## [0.17.0] — 2026-12-10
 
 ### Added

@@ -225,6 +225,7 @@
     copyRepair: function (d) { window.copyRepairLink(d.url, d.email); },
     copyDelegation: function (d) { window.copyDelegationLink(d.id); },
     emailInvite: function (d) { window.emailInvite(d.id, 'dgStatus'); },
+    useRequest: function (d) { window.useRequest(d.i); },
     revokeDelegation: function (d) { window.revokeDelegationRow(d.id, d.who); },
     revokeGrant: function (d) { window.revokeGrant(d.email); },
   };
@@ -319,6 +320,7 @@
       bodySource: $('bodySource').value, senderPool: selectedSenders(),
       tzMode: $('tzMode').value, intervalMinutes: $('intervalMinutes').value,
       trackOpens: $('trackOpens').checked, trackClicks: $('trackClicks').checked,
+      requestRef: currentRequestRef,
     };
   };
 
@@ -371,6 +373,89 @@
         + '<p>Worth a short conversation?</p>\n'
         + '<p style="margin:22px 0 0;">Vyom<br><span style="color:#59636e;">MoveInSync</span></p>\n' + FOOT,
     },
+  };
+
+  // ── start from a campaign request ───────────────────────────────
+  // The request form's answers pre-fill the composer; nothing is created until
+  // you save. Links open in a new tab so you can download the CSV / HTML files.
+  let currentRequestRef = '';
+  let loadedRequests = [];
+
+  function renderRequests() {
+    $('requestList').innerHTML = loadedRequests.length ? loadedRequests.map(function (r, i) {
+      const tone = r.ready ? 'good' : 'warn';
+      return '<div class="row"><span><strong>' + esc(r.requesterName || r.requesterEmail) + '</strong> '
+        + '<span class="hint">' + esc(r.submittedAt.slice(0, 10)) + ' · ' + esc(r.product) + ' · ' + esc(r.market) + '</span>'
+        + '<div class="hint">' + esc((r.goal || '').slice(0, 140)) + '</div></span>'
+        + '<span style="display:flex;gap:8px;align-items:center">'
+        + '<span class="chip">' + esc(r.channel || '—') + '</span>'
+        + '<span class="chip ' + tone + '">' + (r.ready ? 'ready' : 'idea only') + '</span>'
+        + (r.campaignId ? '<span class="chip">started: ' + esc(r.campaignId) + '</span>' : '')
+        + (r.emailChannel ? '' : '<span class="chip warn">no email</span>')
+        + '<button class="secondary tiny" data-act="useRequest" data-i="' + i + '">Use this</button>'
+        + '</span></div>';
+    }).join('') : '<div class="empty">No requests found.</div>';
+  }
+
+  $('btnLoadRequests').onclick = function () {
+    setMsg('requestStatus', 'Loading…');
+    google.script.run.withSuccessHandler(function (rows) {
+      hideBar();
+      loadedRequests = rows;
+      setMsg('requestStatus', rows.length + ' request(s), newest first.', 'good');
+      renderRequests();
+    }).withFailureHandler(fail('requestStatus')).listCampaignRequests();
+  };
+
+  window.useRequest = function (i) {
+    const r = loadedRequests[Number(i)];
+    if (!r) return;
+    if ($('bodySource').value.trim() && r.draft.body && !confirm('Replace the body you have with the requester\'s copy?')) return;
+    currentRequestRef = r.ref;
+    $('name').value = r.draft.name;
+    if (r.draft.subject) $('subject').value = r.draft.subject;
+    if (r.draft.body) $('bodySource').value = r.draft.body;
+    // Pre-select the sender they asked for, when it is one we can send as.
+    if (r.draft.sender) {
+      document.querySelectorAll('#senders input').forEach(function (c) { c.checked = (c.value === r.draft.sender); });
+    }
+    const link = function (u, label) {
+      return '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(label) + '</a>';
+    };
+    $('requestContext').style.display = '';
+    $('requestContext').innerHTML = '<div class="hint" style="line-height:1.7">'
+      + '<strong>' + esc(r.requesterName) + '</strong> (' + esc(r.requesterEmail) + ') · ' + esc(r.team) + '<br>'
+      + 'Goal: ' + esc(r.goal) + '<br>'
+      + (r.launchDate ? 'Wants it by: ' + esc(r.launchDate) + '<br>' : '')
+      + (r.preferredSender ? 'Preferred sender: ' + esc(r.preferredSender)
+        + (r.draft.sender ? ' → selected' : ' (not an onboarded sender — pick one below)') + '<br>' : '')
+      + (r.notes ? 'Notes: ' + esc(r.notes) + '<br>' : '')
+      + 'Contact list: ' + (r.contactLinks.length ? r.contactLinks.map(function (u, n) { return link(u, 'file ' + (n + 1)); }).join(', ') : 'none given') + '<br>'
+      + 'Email copy: ' + (r.copyLinks.length ? r.copyLinks.map(function (u, n) { return link(u, 'file ' + (n + 1)); }).join(', ') : (r.draft.body ? 'pasted in the form (pre-filled below)' : 'none given'))
+      + '<br><em>Download those files, then upload the CSV on the Audience tab and the HTML below.</em></div>';
+    setMsg('saveStatus', 'Pre-filled from ' + (r.requesterName || r.requesterEmail) + '\'s request. Check everything, then save.', 'good');
+    $('name').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  // ── HTML upload ──────────────────────────────────────────────────
+  $('htmlFile').onchange = function () {
+    const file = this.files && this.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function () {
+      setMsg('htmlStatus', 'Cleaning ' + file.name + '…');
+      $('htmlWarnings').innerHTML = '';
+      google.script.run.withSuccessHandler(function (r) {
+        hideBar();
+        $('bodySource').value = r.fragment;
+        $('htmlWarnings').innerHTML = r.warnings.map(function (w) {
+          return '<div class="hint" style="margin-top:4px">⚠ ' + esc(w) + '</div>';
+        }).join('');
+        setMsg('htmlStatus', file.name + ' loaded (' + Math.round(r.stats.bytes / 1000) + ' KB). Preview it before saving.', 'good');
+      }).withFailureHandler(fail('htmlStatus')).importHtmlUpload(String(reader.result));
+    };
+    reader.readAsText(file);
+    this.value = '';
   };
 
   $('btnLoadSample').onclick = function () {
