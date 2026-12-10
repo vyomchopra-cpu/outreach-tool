@@ -1082,7 +1082,7 @@ check('campaign HTML is never rendered unsandboxed, and row buttons carry no inl
   const dash = readFileSync('agent/ui/Dashboard.html', 'utf8');
   if (/class="body-preview">'\s*\+\s*c\.html/.test(dash) || !/<iframe class="body-preview" sandbox srcdoc=/.test(dash))
     throw new Error('Dashboard renders campaign HTML outside a sandboxed iframe');
-  if (!/id="previewFrame" sandbox>/.test(readFileSync('admin/ui/Compose.html', 'utf8')))
+  if (!/id="previewFrame"[^>]*\bsandbox\b/.test(readFileSync('admin/ui/Compose.html', 'utf8')))
     throw new Error('the console preview iframe is not sandboxed');
   // Entities are decoded before inline JS runs, so escaping cannot make an
   // onclick built from data safe — it has to be a data-* attribute.
@@ -1111,6 +1111,69 @@ check('admin/ may send mail only through MailApp, with the send-only scope, and 
     throw new Error('emailDelegationInvite must address the stored request\'s delegator, never a caller-supplied address');
   if (!/status\s*!==\s*'pending'/.test(fn[0])) throw new Error('emailDelegationInvite does not require a pending request');
   if (!/CacheService/.test(fn[0])) throw new Error('emailDelegationInvite has no resend throttle');
+});
+check('tracking: per-campaign flags, safe defaults, and a pixel host that can differ from the link host', () => {
+  const ctx = vm.createContext({ Utilities: { getUuid: () => 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' } });
+  ['shared/Config.gs', 'shared/Tracking.gs'].forEach(f => vm.runInContext(readFileSync(f, 'utf8'), ctx));
+  const run = (code) => vm.runInContext(code, ctx);
+  // A campaign created before the columns existed must not silently lose opens.
+  const blank = run('campaignTracking_({})');
+  if (blank.opens !== true || blank.clicks !== false)
+    throw new Error('defaults must be opens ON, clicks OFF — got ' + JSON.stringify(blank));
+  const off = run("campaignTracking_({ track_opens: 'FALSE', track_clicks: 'TRUE' })");
+  if (off.opens !== false || off.clicks !== true) throw new Error('Sheet booleans (strings) are not read correctly: ' + JSON.stringify(off));
+
+  const id = 'a'.repeat(32);
+  const html = '<html><body><a href="https://example.com/x">x</a></body></html>';
+  const withPixelHost = run(`applyTracking_(${JSON.stringify(html)}, '${id}', 'https://gw.example/exec', `
+    + "{ trackOpens: true, trackClicks: false, pixelBaseUrl: 'https://t.example.com/o.gif' })");
+  if (!withPixelHost.includes('https://t.example.com/o.gif?px=' + id)) throw new Error('pixel is not served from the configured host');
+  if (!withPixelHost.includes('href="https://example.com/x"')) throw new Error('links were rewritten although click tracking is off');
+  const both = run(`applyTracking_(${JSON.stringify(html)}, '${id}', 'https://gw.example/exec', `
+    + "{ trackOpens: true, trackClicks: true, pixelBaseUrl: 'https://t.example.com/o.gif' })");
+  if (!both.includes('https://gw.example/exec?ln=' + id)) throw new Error('links must still go through the gateway when clicks are tracked');
+  const none = run(`applyTracking_(${JSON.stringify(html)}, '${id}', 'https://gw.example/exec', { trackOpens: false, trackClicks: false })`);
+  if (none !== html) throw new Error('with both off the html must be returned untouched');
+
+  // A tracking host is optional and must be https with no query string.
+  const base = readFileSync('shared/Config.gs', 'utf8').match(/const TRACKING_PIXEL_BASE\s*=\s*'([^']*)'/);
+  if (!base) throw new Error('TRACKING_PIXEL_BASE not found');
+  if (base[1] && !/^https:\/\/[^?#\s]+$/.test(base[1])) throw new Error('TRACKING_PIXEL_BASE must be https with no query string');
+  // The Worker must answer with a real GIF and only relay well-formed ids.
+  const w = readFileSync('tracking-worker/worker.js', 'utf8');
+  if (!/image\/gif/.test(w) || !/\[0-9a-f\]\{32\}/.test(w)) throw new Error('tracking-worker must serve image/gif and validate the id');
+});
+check('the email shell is a readable, Outlook-safe column, and preheader/body survive it', () => {
+  const ctx = loadSharedRenderer_();
+  const out = ctx.render_('<p>Hi {{firstName}}</p>', { first_name: 'Sam', custom: {} }, {}, { preheader: 'Preview line' });
+  const h = out.html;
+  if (!/lang="en"/.test(h)) throw new Error('no lang attribute');
+  if (!/max-width:600px/.test(h)) throw new Error('no 600px reading column');
+  if (!/<!--\[if mso\]>/.test(h)) throw new Error('no Outlook ghost table — Word ignores max-width');
+  if (!/x-apple-disable-message-reformatting/.test(h)) throw new Error('missing the Apple reformatting guard');
+  if (!/Hi Sam/.test(h) || !/Preview line/.test(h)) throw new Error('body or preheader missing from the shell');
+  if (!/font-size:15px/.test(h)) throw new Error('body type is below 15px');
+  if (/Preview line/.test(out.text)) throw new Error('preheader leaked into the plain-text part');
+});
+check('preflight blocks unfilled template placeholders and keeps inbox-quality lint advisory', () => {
+  const pre = readFileSync('admin/Preflight.gs', 'utf8');
+  const m = pre.match(/template_placeholders_filled/g) || [];
+  if (m.length < 2) throw new Error('placeholder check must both fail and pass');
+  if (!/fail\('template_placeholders_filled'/.test(pre)) throw new Error('leftover [[…]] must be a blocking failure');
+  ['subject_quality', 'preheader_present', 'body_length'].forEach(function (n) {
+    const re = new RegExp("name: '" + n + "'[\\s\\S]{0,700}blocking: false");
+    if (!re.test(pre)) throw new Error(n + ' must be advisory (blocking: false)');
+  });
+});
+check('bulk invites go through the single-request path and are capped', () => {
+  const src = readFileSync('admin/Delegation.gs', 'utf8');
+  const fn = src.match(/function requestDelegationsBulk[\s\S]*?\n\}/);
+  if (!fn) throw new Error('requestDelegationsBulk not found');
+  if (!/requireAdmin_\(\)/.test(fn[0])) throw new Error('not admin-gated');
+  if (!/requestDelegation\(/.test(fn[0])) throw new Error('bulk must reuse requestDelegation so every per-request rule applies');
+  if (/appendRow_|updateRow_/.test(fn[0])) throw new Error('bulk writes rows itself instead of through requestDelegation');
+  if (!/BULK_INVITE_MAX/.test(fn[0]) || !/getRemainingDailyQuota/.test(fn[0])) throw new Error('bulk has no size cap or mail-quota check');
+  if (!/emailDelegationInvite\([^)]*true/.test(fn[0])) throw new Error('bulk should skip the per-invite cc copy');
 });
 check('every function in gateway/AgentApi.gs is sender-gated by requireSender_(), except the pre-registration paths', () => {
   // Two kinds of deliberate exception, both for the same structural reason:

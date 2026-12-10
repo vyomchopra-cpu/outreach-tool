@@ -44,7 +44,13 @@ function normalizeInterval_(value) {
   return n;
 }
 
-/** input: { name, subject, bodySource, senderPool: [email,...], tzMode: 'sender'|'recipient' } */
+/** A checkbox value from the page → a real boolean, falling back when the page did not send one. */
+function trackingFlag_(value, fallback) {
+  if (value === undefined || value === null || value === '') return fallback === true || String(fallback).toLowerCase() === 'true';
+  return value === true || String(value).toLowerCase() === 'true';
+}
+
+/** input: { name, subject, bodySource, senderPool: [email,...], tzMode: 'sender'|'recipient', trackOpens, trackClicks } */
 function createCampaign(input) {
   const admin = requireAdmin_();
   if (!input.name || !input.subject || !input.bodySource) {
@@ -62,6 +68,8 @@ function createCampaign(input) {
     tz_mode: input.tzMode === 'recipient' ? 'recipient' : 'sender',
     send_window: (SEND_WINDOW.startHour + ':00-' + SEND_WINDOW.endHour + ':00'),
     interval_minutes: normalizeInterval_(input.intervalMinutes),
+    track_opens: trackingFlag_(input.trackOpens, TRACK_OPENS),
+    track_clicks: trackingFlag_(input.trackClicks, TRACK_CLICKS),
     created_by: admin,
     created_at: new Date(),
     exec_approved_by: '',
@@ -91,6 +99,8 @@ function saveCampaignDraft(campaignId, input) {
     sender_pool: (input.senderPool || []).join(','),
     tz_mode: input.tzMode === 'recipient' ? 'recipient' : 'sender',
     interval_minutes: normalizeInterval_(input.intervalMinutes),
+    track_opens: trackingFlag_(input.trackOpens, existing.track_opens === '' ? TRACK_OPENS : existing.track_opens),
+    track_clicks: trackingFlag_(input.trackClicks, existing.track_clicks === '' ? TRACK_CLICKS : existing.track_clicks),
     // Editing invalidates any prior seed pass — must re-seed before launch —
     // AND any prior sender approval. The gateway lets a sender approve a draft,
     // so without this an exec could approve version 1, an operator could then

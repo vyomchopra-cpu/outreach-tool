@@ -12,6 +12,36 @@ belongs in the commit message and the file it touched, not here.
 
 ---
 
+## [0.17.0] — 2026-12-10
+
+### Added
+- **Ask many people at once.** On the Access tab, paste a list (one person per
+  line, optionally `email, days, reason`) and request approval from all of them
+  in one go, emailing each their own link. Each person still decides for
+  themselves, and the existing table shows who has approved. Up to 25 a time.
+- **Per-campaign tracking choices.** "Count opens" (on) and "Count clicks"
+  (off) on the Compose step. Clicks are off by default because rewriting links
+  through an anonymous redirect can cost inbox placement, and placement is what
+  open rate is made of. Existing campaigns keep opens on.
+- **Check tracking** button (Operations tab): confirms the open pixel answers
+  from where emails will point and says whether it serves a real image.
+- **A tracking host you control.** `tracking-worker/` serves the pixel as a real
+  GIF from your own subdomain and relays each open to the gateway. Off until
+  `TRACKING_PIXEL_BASE` is set; see `tracking-worker/README.md`.
+- **Starter templates** (personal note, short pitch with a button, event
+  invite) and a **Desktop / Phone** preview toggle.
+- **Preflight** now blocks any `[[fill-in]]` left in a template, and warns on a
+  weak subject (long, exclamation mark, ALL CAPS, fake "Re:"), a missing
+  preheader, a long body, and click tracking.
+- Your Gmail account is now a seed mailbox, so test sends also show how Gmail
+  renders them.
+
+### Changed
+- **Emails are laid out in a readable 600px column** (previously text ran the
+  full window width), with larger type, an Outlook fallback and tighter
+  paragraph spacing.
+- Click tracking is off by default for new campaigns.
+
 ## [0.16.5] — 2026-12-04
 
 ### Added

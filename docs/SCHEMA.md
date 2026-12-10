@@ -46,6 +46,7 @@ Column order below is authoritative — `Store.gs` bootstraps headers from it an
 | `seed_passed_at` | datetime | Must be within 24h of launch or preflight fails |
 | `canary_released_at` | datetime | Null until an admin releases the first 5 |
 | `projected_completion` | date | Computed at launch, shown to the admin, stored for honesty |
+| `track_opens` / `track_clicks` | bool | Per-campaign tracking choices, set on the Compose step. Blank (campaigns created before these existed) means the defaults in `shared/Config.gs`: opens on, clicks off. Appended last, so older rows read blank. |
 
 ## `Recipients`
 

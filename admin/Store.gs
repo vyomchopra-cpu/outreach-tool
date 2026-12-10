@@ -12,7 +12,7 @@ const SCHEMA = {
   Campaigns: ['id', 'name', 'status', 'subject', 'preheader', 'body_source', 'sender_pool',
     'tz_mode', 'send_window', 'interval_minutes', 'created_by', 'created_at',
     'exec_approved_by', 'exec_approved_at', 'seed_passed_at', 'canary_released_at',
-    'projected_completion'],
+    'projected_completion', 'track_opens', 'track_clicks'],
   Recipients: ['id', 'campaign_id', 'email', 'first_name', 'last_name', 'company', 'title',
     'recipient_tz', 'custom', 'assigned_sender', 'status', 'status_reason', 'verify_status'],
   Queue: ['id', 'campaign_id', 'recipient_id', 'sender_email', 'due_at_utc', 'status',

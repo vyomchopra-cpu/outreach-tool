@@ -318,6 +318,7 @@
       name: $('name').value, subject: $('subject').value, preheader: $('preheader').value,
       bodySource: $('bodySource').value, senderPool: selectedSenders(),
       tzMode: $('tzMode').value, intervalMinutes: $('intervalMinutes').value,
+      trackOpens: $('trackOpens').checked, trackClicks: $('trackClicks').checked,
     };
   };
 
@@ -325,21 +326,68 @@
   // The sample deliberately uses only tokens the default preview can resolve.
   // An earlier version referenced a CSV-only column, so the first Preview click
   // always failed and looked like a broken button rather than a missing value.
-  $('btnLoadSample').onclick = function () {
-    $('name').value = $('name').value || 'Pilot test campaign';
-    $('subject').value = 'Quick question, {{firstName}}';
-    $('preheader').value = '{{company}} — a quick thought';
-    $('bodySource').value =
-      '<p>Hi {{firstName}},</p>\n' +
-      '<p>I noticed {{company}} is growing — most {{title}}s we speak to hit the\n' +
-      'same commute-cost question about then.</p>\n' +
-      '<p>Worth a short conversation?</p>\n' +
-      '<p>Vyom<br>MoveInSync</p>\n' +
-      '<p style="color:#888888;font-size:12px">Not relevant? Reply, or write to {{unsubscribe}},\n' +
-      'and I will not contact you again.<br>\n' +
-      'MoveInSync Technologies, Bengaluru, India</p>';
-    setMsg('saveStatus', 'Sample loaded — uses only built-in fields, so Preview works immediately. Add {{{yourColumn}}} once your CSV has one.', 'good');
+  // Starter bodies. Inline styles only and a table-based button, because that
+  // is what survives Outlook and Gmail. Image-free with at most one link, to
+  // satisfy preflight. [[double brackets]] mark text to replace: preflight
+  // blocks any that survive, so a template can never go out half-filled.
+  const BTN = '<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:22px 0;"><tr>'
+    + '<td bgcolor="#0b5fff" style="border-radius:6px;background-color:#0b5fff;">'
+    + '<a href="[[https://your-booking-link]]" style="display:inline-block;padding:12px 22px;font-size:15px;'
+    + 'font-weight:600;color:#ffffff;text-decoration:none;border-radius:6px;">[[Book 15 minutes]]</a></td></tr></table>\n';
+  const SIGN = '<p style="margin:22px 0 0;">[[Your name]]<br><span style="color:#59636e;">[[Your title]], MoveInSync</span></p>\n';
+  const FOOT = '<p style="margin:28px 0 0;color:#8b949e;font-size:12px;line-height:1.5;">'
+    + 'Not relevant? Reply, or write to {{unsubscribe}}, and I won\'t contact you again.<br>'
+    + 'MoveInSync Technologies, Bengaluru, India</p>';
+  const TEMPLATES = {
+    personal: {
+      subject: 'Quick question, {{firstName}}',
+      preheader: '[[One line that makes them open it]]',
+      body: '<p>Hi {{firstName}},</p>\n'
+        + '<p>[[One specific, true sentence on why you are writing to {{company}}.]]</p>\n'
+        + '<p>[[What you do, and the outcome, in one or two sentences. A number only if it is verified.]]</p>\n'
+        + '<p>[[A small, easy ask — for example: Would Tuesday or Thursday work for 15 minutes?]]</p>\n' + SIGN + FOOT,
+    },
+    pitch: {
+      subject: '{{company}} and [[the one thing]]',
+      preheader: '[[One line that makes them open it]]',
+      body: '<p>Hi {{firstName}},</p>\n'
+        + '<p>[[One specific, true sentence on why you are writing to {{company}}.]]</p>\n'
+        + '<p>[[What you do, and the outcome, in one or two sentences.]]</p>\n' + BTN + SIGN + FOOT,
+    },
+    invite: {
+      subject: 'Invitation: [[event name]]',
+      preheader: '[[Day, date — where]]',
+      body: '<p>Hi {{firstName}},</p>\n'
+        + '<p>[[One line on why you are inviting them in particular.]]</p>\n'
+        + '<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:6px 0 18px;border-left:3px solid #0b5fff;"><tr>'
+        + '<td style="padding:2px 0 2px 14px;font-size:15px;line-height:1.7;"><strong>[[Event name]]</strong><br>'
+        + '[[Day, date · time IST]]<br>[[Venue]]</td></tr></table>\n' + BTN + SIGN + FOOT,
+    },
+    sample: {
+      subject: 'Quick question, {{firstName}}',
+      preheader: '{{company}} — a quick thought',
+      body: '<p>Hi {{firstName}},</p>\n'
+        + '<p>I noticed {{company}} is growing — most {{title}}s we speak to hit the same commute-cost question about then.</p>\n'
+        + '<p>Worth a short conversation?</p>\n'
+        + '<p style="margin:22px 0 0;">Vyom<br><span style="color:#59636e;">MoveInSync</span></p>\n' + FOOT,
+    },
   };
+
+  $('btnLoadSample').onclick = function () {
+    const t = TEMPLATES[$('templatePick').value] || TEMPLATES.sample;
+    $('name').value = $('name').value || 'Pilot test campaign';
+    $('subject').value = t.subject;
+    $('preheader').value = t.preheader;
+    $('bodySource').value = t.body;
+    setMsg('saveStatus', $('templatePick').value === 'sample'
+      ? 'Sample loaded — uses only built-in fields, so Preview works immediately.'
+      : 'Template loaded. Replace every [[…]] before sending — preflight blocks it otherwise.', 'good');
+  };
+
+  // Preview width: what a phone shows is not what a desktop shows, and most
+  // opens happen on a phone. Same rendered html either way — only the frame changes.
+  $('btnViewDesktop').onclick = function () { $('previewFrame').style.width = '100%'; };
+  $('btnViewMobile').onclick = function () { $('previewFrame').style.width = '375px'; };
 
   $('btnSave').onclick = function () {
     setMsg('saveStatus', 'Saving…');
@@ -972,6 +1020,62 @@
     }).emailDelegationInvite(id);
   };
   $('btnEmailInvite').onclick = function () { window.emailInvite(lastDelegationId, 'dgEmailed'); };
+
+  // ── open tracking check ────────────────────────────────────────
+  $('btnTrackingCheck').onclick = function () {
+    setMsg('trackingCheckResult', 'Checking…');
+    google.script.run.withSuccessHandler(function (r) {
+      hideBar();
+      if (r.error) { setMsg('trackingCheckResult', 'Could not reach ' + r.host + ' — ' + clean(r.error), 'bad'); return; }
+      const where = r.customHost ? 'your tracking host ' + r.host : 'the gateway on ' + r.host;
+      const image = r.servesImage ? 'serves a real image' : 'does not serve an image (opens are still logged, but the pixel is an empty response — a tracking host fixes this)';
+      setMsg('trackingCheckResult', (r.ok ? 'Reachable: ' : 'Problem: ') + where + ' answered ' + r.httpCode
+        + ' in ' + r.ms + ' ms and ' + image + '.', r.ok ? (r.servesImage ? 'good' : '') : 'bad');
+    }).withFailureHandler(fail('trackingCheckResult')).trackingSelfTest();
+  };
+
+  // ── bulk: ask many people at once ──────────────────────────────
+  // One person per line: "email" or "email, days, reason". Parsing is only
+  // convenience — the server re-validates every row through requestDelegation.
+  function parseBulkList(text) {
+    return String(text || '').split(/\r?\n/).map(function (line) {
+      const parts = line.split(/[,\t]/).map(function (p) { return p.trim(); });
+      if (!parts[0]) return null;
+      const days = parts[1] ? Number(parts[1]) : '';
+      return { email: parts[0], days: isFinite(days) ? days : '', reason: parts.slice(2).join(', ') };
+    }).filter(Boolean);
+  }
+
+  $('btnBulkRequest').onclick = function () {
+    const rows = parseBulkList($('bulkList').value);
+    if (!rows.length) { setMsg('bulkStatus', 'Add at least one email address.', 'bad'); return; }
+    const sendEmail = $('bulkEmail').checked;
+    $('btnBulkRequest').disabled = true;
+    setMsg('bulkStatus', 'Working through ' + rows.length + ' request(s)… this can take a minute.');
+    $('bulkResults').innerHTML = '';
+    google.script.run.withSuccessHandler(function (results) {
+      hideBar();
+      $('btnBulkRequest').disabled = false;
+      const done = results.filter(function (r) { return r.ok; }).length;
+      const mailed = results.filter(function (r) { return r.emailed; }).length;
+      setMsg('bulkStatus', done + ' of ' + results.length + ' requested'
+        + (sendEmail ? ', ' + mailed + ' emailed' : '') + '.', done === results.length ? 'good' : 'bad');
+      $('bulkResults').innerHTML = results.map(function (r) {
+        const tone = !r.ok ? 'bad' : (sendEmail && !r.emailed ? 'warn' : 'good');
+        const label = !r.ok ? 'not requested' : (r.emailed ? 'emailed' : (sendEmail ? 'email failed' : 'link ready'));
+        return '<div class="row"><span><strong>' + esc(r.email) + '</strong>'
+          + (r.error ? '<div class="hint">' + esc(r.error) + '</div>' : '') + '</span>'
+          + '<span style="display:flex;gap:8px;align-items:center"><span class="chip ' + tone + '">' + esc(label) + '</span>'
+          + (r.ok && !r.emailed ? '<button class="secondary tiny" data-act="copyDelegation" data-id="' + esc(r.id) + '">copy link</button>' : '')
+          + '</span></div>';
+      }).join('');
+      refreshDelegations();
+    }).withFailureHandler(function (err) {
+      hideBar();
+      $('btnBulkRequest').disabled = false;
+      setMsg('bulkStatus', clean(err.message), 'bad');
+    }).requestDelegationsBulk(rows, $('bulkDays').value, $('bulkReason').value, sendEmail);
+  };
   $('btnCopyInvite').onclick = function () { copyText($('dgInviteText').value, 'Message'); };
   $('btnCopyLink').onclick = function () { copyText(lastApprovalUrl, 'Link'); };
 

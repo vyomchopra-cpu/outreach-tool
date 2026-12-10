@@ -128,7 +128,7 @@ function campaignResults(campaignId) {
       bounceRate: pct_(bounced, sent),
       unsubscribeRate: pct_(unsubscribed, sent),
     },
-    trackingOn: { opens: TRACK_OPENS, clicks: TRACK_CLICKS },
+    trackingOn: campaignTracking_(campaign),
     topLinks: Object.keys(urlTotals)
       .map(function (u) { return { url: u, clicks: urlTotals[u] }; })
       .sort(function (a, b) { return b.clicks - a.clicks; })

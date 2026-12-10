@@ -52,6 +52,36 @@
 </div>
 
 <div class="card">
+  <h2><span class="num">✉✉</span> Ask several people at once</h2>
+  <div class="hint">
+    One person per line: <code>email</code>, or <code>email, days, reason</code>.
+    Blank days and reason use the defaults below. Each person gets their own
+    approval link and still decides for themselves — nothing here grants anything.
+    Up to 25 at a time; the table further down shows who has approved.
+  </div>
+  <textarea id="bulkList" rows="6" placeholder="azam@moveinsync.com
+akash@moveinsync.com, 30, Q1 enterprise outreach"
+    style="width:100%;font-family:inherit;font-size:13px;margin-top:8px"></textarea>
+  <div class="cols" style="gap:14px;margin-top:8px">
+    <div>
+      <label>Default days</label>
+      <input type="number" id="bulkDays" min="1" max="365" value="14">
+    </div>
+    <div>
+      <label>Default reason <span class="hint">they'll see this</span></label>
+      <input type="text" id="bulkReason" placeholder="Q1 enterprise outreach">
+    </div>
+  </div>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:10px">
+    <input type="checkbox" id="bulkEmail" checked style="width:auto">
+    Email each invite (from your address, replies come to you)
+  </label>
+  <button id="btnBulkRequest" style="margin-top:10px">Request approval from all</button>
+  <div id="bulkStatus" class="msg"></div>
+  <div id="bulkResults" style="margin-top:10px"></div>
+</div>
+
+<div class="card">
   <h2><span class="num">▤</span> Who you can send as</h2>
   <button id="btnRefreshSenders" class="secondary">Refresh</button>
   <div id="sendersList" style="margin-top:10px">Loading…</div>

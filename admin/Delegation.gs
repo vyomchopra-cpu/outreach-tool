@@ -144,7 +144,7 @@ function delegationInviteText(delegationId) {
  * Needs the send-only script.send_mail scope — MailApp cannot read, list or
  * search anything. GmailApp stays banned here as in agent/ (README hard rule 1).
  */
-function emailDelegationInvite(delegationId) {
+function emailDelegationInvite(delegationId, skipCopy) {
   const requester = requireAdmin_();
   const row = findRow_('Delegations', delegationId);
   if (!row) throw new Error('No such request: ' + delegationId);
@@ -158,20 +158,76 @@ function emailDelegationInvite(delegationId) {
   const key = 'invite-sent:' + delegationId;
   if (cache.get(key)) throw new Error('Already emailed in the last 10 minutes — check their inbox and spam');
 
-  MailApp.sendEmail({
+  const message = {
     to: to,
-    cc: requester,
     replyTo: requester,
     name: 'MIS Outreach',
     subject: 'Your approval needed: campaigns under your name (' + row.days_requested + ' days)',
     body: delegationInviteText(delegationId),
-  });
+  };
+  // A bulk send skips the copy: twenty cc's would bury the operator's own inbox
+  // and double the mail quota for no information the status table lacks.
+  if (!skipCopy) message.cc = requester;
+  MailApp.sendEmail(message);
   cache.put(key, '1', 600);
   logEvent_(requester, 'admin_action', {
     senderEmail: to,
     detail: { action: 'email_delegation_invite', delegationId: delegationId },
   });
-  return { sentTo: to, copiedTo: requester };
+  return { sentTo: to, copiedTo: skipCopy ? '' : requester };
+}
+
+/**
+ * Ask many people at once. rows: [{ email, days?, reason? }], with the
+ * defaults filling any blank. Each row goes through requestDelegation, so every
+ * rule that applies to one request applies to each of these — domain check,
+ * "cannot ask yourself", one live ask per person, days between 1 and 365 —
+ * and one bad row cannot sink the others. Returns a result per row.
+ *
+ * Capped, because each row is several Sheet reads plus a mail and one Apps
+ * Script run has a six-minute ceiling; and checked against the mail quota first
+ * so it fails before sending half a batch rather than part-way through.
+ */
+const BULK_INVITE_MAX = 25;
+function requestDelegationsBulk(rows, defaultDays, defaultReason, sendEmail) {
+  requireAdmin_();
+  if (!Array.isArray(rows) || rows.length === 0) throw new Error('Add at least one email address');
+  const seen = {};
+  const unique = rows.filter(function (r) {
+    const e = String(r && r.email || '').toLowerCase().trim();
+    if (!e || seen[e]) return false;
+    seen[e] = true;
+    return true;
+  });
+  if (unique.length > BULK_INVITE_MAX) {
+    throw new Error('At most ' + BULK_INVITE_MAX + ' at a time (you gave ' + unique.length + ') — split the list');
+  }
+  if (sendEmail && MailApp.getRemainingDailyQuota() < unique.length) {
+    throw new Error('Only ' + MailApp.getRemainingDailyQuota() + ' emails left in today\'s mail quota for ' + unique.length
+      + ' invites — untick "email each invite" and send the links yourself, or split across days');
+  }
+
+  return unique.map(function (r) {
+    const email = String(r.email).toLowerCase().trim();
+    const out = { email: email, ok: false, id: '', emailed: false, error: '' };
+    try {
+      const made = requestDelegation(email, r.days || defaultDays, r.reason || defaultReason);
+      out.ok = true;
+      out.id = made.id;
+      out.days = made.days;
+      if (sendEmail) {
+        try {
+          emailDelegationInvite(made.id, true);
+          out.emailed = true;
+        } catch (mailErr) {
+          out.error = 'Request created but the email failed: ' + String(mailErr.message || mailErr);
+        }
+      }
+    } catch (e) {
+      out.error = String(e.message || e).replace(/^Error:\s*/, '');
+    }
+    return out;
+  });
 }
 
 /**

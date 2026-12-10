@@ -16,6 +16,15 @@
       <label>Send from</label>
       <div class="senders" id="senders">Loading…</div>
 
+      <label>Tracking</label>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-weight:normal">
+        <input type="checkbox" id="trackOpens" checked style="width:auto;margin-top:3px">
+        <span>Count opens <span class="hint">an invisible pixel. Apple Mail and Gmail can fetch it without a person reading, so "opens" read high — Results shows likely-human opens separately.</span></span>
+      </label>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-weight:normal;margin-top:6px">
+        <input type="checkbox" id="trackClicks" style="width:auto;margin-top:3px">
+        <span>Count clicks <span class="hint">rewrites every link through a redirect. Off by default: it can hurt inbox placement, and placement decides open rate.</span></span>
+      </label>
       <div class="cols" style="gap:14px">
         <div>
           <label>Scheduling clock</label>
@@ -36,7 +45,16 @@
       <label>Body — HTML <span class="hint">inline styles only; Gmail strips &lt;style&gt;</span></label>
       <textarea id="bodySource" placeholder="&lt;p&gt;Hi {{firstName}},&lt;/p&gt;"></textarea>
       <div class="hint" style="margin-top:6px">Must contain <code>{{unsubscribe}}</code> — preflight blocks without it.</div>
-      <button id="btnLoadSample" class="secondary">Load sample</button>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+        <select id="templatePick" style="flex:1">
+          <option value="personal">Personal note — plain, best for first touch</option>
+          <option value="pitch">Short pitch with a button</option>
+          <option value="invite">Event invite with details block</option>
+          <option value="sample">Working sample (all fields filled)</option>
+        </select>
+        <button id="btnLoadSample" class="secondary">Load template</button>
+      </div>
+      <div class="hint" style="margin-top:6px">Templates are image-free with one link at most, which is what keeps first-touch mail in the inbox. Replace every <code>[[…]]</code> — preflight blocks sending while any remain.</div>
     </div>
   </div>
   <button id="btnSave">Save draft</button>
@@ -58,7 +76,13 @@
       <div id="previewMeta" class="msg"></div>
       <div id="previewError" class="msg bad"></div>
     </div>
-    <div><iframe class="preview" id="previewFrame" sandbox></iframe></div>
+    <div>
+      <div style="display:flex;gap:6px;margin-bottom:6px">
+        <button class="secondary tiny" id="btnViewDesktop">Desktop</button>
+        <button class="secondary tiny" id="btnViewMobile">Phone (375px)</button>
+      </div>
+      <iframe class="preview" id="previewFrame" sandbox style="display:block;margin:0 auto"></iframe>
+    </div>
   </div>
 </div>
 

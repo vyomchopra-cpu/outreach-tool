@@ -178,8 +178,10 @@ function processJob_(email, secret, job) {
     // part is deliberately left alone: rewriting bare URLs in it would show
     // the recipient a long opaque redirect where a readable address used to
     // be, and text-part clicks are not worth that.
+    const want = campaignTracking_(job.campaign);
     const trackedHtml = job.trackingId
-      ? applyTracking_(rendered.html, job.trackingId, CENTRAL_WEBAPP_URL)
+      ? applyTracking_(rendered.html, job.trackingId, CENTRAL_WEBAPP_URL,
+        { trackOpens: want.opens, trackClicks: want.clicks, pixelBaseUrl: pixelBaseUrl_() })
       : rendered.html;
 
     sent = sendMessage_({

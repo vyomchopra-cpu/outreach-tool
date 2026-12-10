@@ -37,6 +37,7 @@ const MAX_HTML_BYTES = 102 * 1024; // Gmail clips above this — hard preflight 
  */
 const SEED_MAILBOXES = [
   'vyom.chopra@moveinsync.com',
+  'vyom2724@gmail.com',            // Gmail web — the client most recipients use
   // 'seed-outlook-desktop@...',   // the Word rendering engine — the usual culprit
   // 'seed-apple-mail@...',
   // 'seed-gmail-mobile@...',
@@ -183,12 +184,53 @@ const REOON_MODE = 'quick';
  * renderer simply stops injecting, and existing data stays valid.
  */
 const TRACK_OPENS = true;
-const TRACK_CLICKS = true;
+/**
+ * Default for NEW campaigns; each campaign can override it (Campaigns.track_clicks).
+ * Off by default: every tracked link is rewritten to a redirect on
+ * script.google.com, an unbranded host that does the inbox placement of cold
+ * email no favours — and placement is what open rate is made of. Switch it on
+ * per campaign when the clicks are worth that, or once TRACKING_PIXEL_BASE
+ * below points at our own subdomain and links are no longer anonymous redirects.
+ */
+const TRACK_CLICKS = false;
+
+/**
+ * Where the open pixel is fetched from. Blank = the gateway's Apps Script URL,
+ * which works but cannot serve an image: it returns an empty text body, so the
+ * open is logged while the recipient's client holds a broken 1x1. Point this at
+ * a host we control, on our own subdomain, to serve a real GIF — see
+ * tracking-worker/README.md for the Worker that does it and the DNS it needs.
+ * Include the path, no query string:  'https://t.example.com/o.gif'
+ *
+ * Takes effect for sends made after it is changed; mail already delivered keeps
+ * pointing where it pointed. Leave blank until the host answers a real fetch.
+ */
+const TRACKING_PIXEL_BASE = '';
+
+function pixelBaseUrl_() {
+  return TRACKING_PIXEL_BASE || CENTRAL_WEBAPP_URL;
+}
+
+/**
+ * What a campaign wants tracked. A blank cell means "never set" — every
+ * campaign created before these columns existed — and takes the defaults above
+ * rather than silently turning tracking off.
+ */
+function campaignTracking_(campaign) {
+  const pick = function (cell, dflt) {
+    if (cell === '' || cell === undefined || cell === null) return dflt;
+    return cell === true || String(cell).toLowerCase() === 'true';
+  };
+  return {
+    opens: pick(campaign && campaign.track_opens, TRACK_OPENS),
+    clicks: pick(campaign && campaign.track_clicks, TRACK_CLICKS),
+  };
+}
 
 /** An "open" faster than this after sending is almost certainly a prefetch, not a person. */
 const OPEN_MACHINE_WINDOW_SEC = 10;
 
-const AGENT_VERSION = '0.16.5'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
+const AGENT_VERSION = '0.17.0'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
 
 /**
  * Synthetic queue rows and the throwaway campaign status that go with them.

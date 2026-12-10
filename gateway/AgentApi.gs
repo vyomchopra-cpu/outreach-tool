@@ -502,8 +502,9 @@ function pollDueJobs(email, secret) {
     // later still resolves. Generated here rather than on the agent because
     // the tracking endpoint has to look it up centrally — an id the agent
     // invented and never reported would record nothing.
+    const wantTracking = campaignTracking_(campaign);
     let trackingId = q.tracking_id;
-    if (!trackingId && (TRACK_OPENS || TRACK_CLICKS) && !isSynthetic) {
+    if (!trackingId && (wantTracking.opens || wantTracking.clicks) && !isSynthetic) {
       trackingId = newTrackingId_();
       updateRow_('Queue', q.id, { tracking_id: trackingId });
     }

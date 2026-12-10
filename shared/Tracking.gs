@@ -54,6 +54,9 @@ function applyTracking_(html, trackingId, baseUrl, options) {
   const o = options || {};
   const trackOpens = o.trackOpens !== undefined ? o.trackOpens : TRACK_OPENS;
   const trackClicks = o.trackClicks !== undefined ? o.trackClicks : TRACK_CLICKS;
+  // The pixel may be served from a different host than the click redirects
+  // (a Worker on our own subdomain vs the gateway).
+  const pixelBase = o.pixelBaseUrl || baseUrl;
   if (!trackingId || !baseUrl) return html;
 
   let out = String(html);
@@ -71,7 +74,7 @@ function applyTracking_(html, trackingId, baseUrl, options) {
     // Last thing before </body> where there is one, otherwise appended. Some
     // clients drop trailing content after </body>, so placing it inside
     // matters more than it looks.
-    const img = '<img src="' + trackingPixelUrl_(baseUrl, trackingId)
+    const img = '<img src="' + trackingPixelUrl_(pixelBase, trackingId)
       + '" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0" />';
     out = /<\/body>/i.test(out) ? out.replace(/<\/body>/i, img + '</body>') : out + img;
   }

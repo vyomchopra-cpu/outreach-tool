@@ -43,19 +43,36 @@ function render_(bodySource, recipient, extras, options) {
  * iOS's forced dark-mode inversion.
  */
 function wrapHtml_(fragment, preheader) {
+  // A readable column rather than text stretched across a desktop window: a
+  // 600px container, centred, with a ghost table so Outlook (Word's engine,
+  // which ignores max-width) holds the same width. Everything that matters is
+  // inline. The <style> block is progressive enhancement only — Gmail drops it
+  // for some account types — so nothing load-bearing lives there; with it
+  // stripped the mail still reads correctly, just without the tighter spacing.
+  const font = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;";
   return (
     '<!doctype html>' +
-    '<html><head><meta charset="utf-8">' +
+    '<html lang="en"><head><meta charset="utf-8">' +
+    '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<meta name="x-apple-disable-message-reformatting">' +
     '<meta name="color-scheme" content="light dark">' +
+    '<meta name="supported-color-schemes" content="light dark">' +
+    '<style>body{-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}' +
+    'p{margin:0 0 14px}@media (max-width:620px){.mis-pad{padding:18px 16px !important}}</style>' +
     '</head>' +
     '<body style="margin:0;padding:0;background-color:#ffffff;">' +
     preheaderBlock_(preheader) +
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" ' +
-    'style="background-color:#ffffff;">' +
-    '<tr><td style="padding:16px;color:#1a1a1a;font-family:Arial,Helvetica,sans-serif;' +
-    'font-size:14px;line-height:1.5;">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" ' +
+    'style="background-color:#ffffff;"><tr><td align="center" style="padding:0;">' +
+    '<!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" align="center"><tr><td><![endif]-->' +
+    '<div style="max-width:600px;margin:0 auto;text-align:left;">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' +
+    '<td class="mis-pad" style="padding:28px 24px;color:#1f2328;' + font +
+    'font-size:15px;line-height:1.6;">' +
     fragment +
+    '</td></tr></table></div>' +
+    '<!--[if mso]></td></tr></table><![endif]-->' +
     '</td></tr></table></body></html>'
   );
 }
