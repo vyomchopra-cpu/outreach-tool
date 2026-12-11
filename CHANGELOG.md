@@ -12,7 +12,7 @@ belongs in the commit message and the file it touched, not here.
 
 ---
 
-## [Unreleased] — UI and workflow redesign (planned as 0.20.0)
+## [0.20.0] — 2026-12-11 — UI and workflow redesign
 
 No sending rule changed. The first-5 release, 24-hour test send, preflight blocks, ramped caps, 9–5 weekday
 window, 3% bounce halt, kill switch, permanent opt-outs and verify-before-send are all enforced exactly as
