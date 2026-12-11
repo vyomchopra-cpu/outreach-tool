@@ -185,6 +185,7 @@ function getBootstrap() {
   // Bring the Sheet's tabs and headers up to date once per release. A failure
   // here must not stop the console loading, so it is reported, not thrown.
   try { migrateSchemaIfNeeded_(); } catch (e) { console.log('schema migration failed: ' + e.message); }
+  try { setupAutoAdvance_(); } catch (e) { /* needs the trigger permission; the Operations button reports it */ }
   return {
     config: getClientConfig(),
     killSwitch: isKillSwitchOn_(),

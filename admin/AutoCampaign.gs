@@ -232,8 +232,22 @@ function noteAuto_(campaign, text, alertSeverity) {
   }
 }
 
-/** The trigger entry point. */
+/**
+ * The trigger entry point: move campaigns along, then look for problems. The check for problems
+ * runs even when no campaign is active — a stuck sender or a stopped switch matters either way.
+ */
 function advanceCampaigns_() {
+  const parts = [advanceActiveCampaigns_()];
+  try {
+    const i = runIssueCheck_(new Date());
+    parts.push('issues: ' + i.opened + ' opened, ' + i.resolved + ' resolved');
+  } catch (e) {
+    console.log('issue check failed: ' + e.message);
+  }
+  return parts.join('; ');
+}
+
+function advanceActiveCampaigns_() {
   const active = readRows_('Campaigns', function (c) {
     return c.auto_mode && autoActiveStatuses_().indexOf(c.status) !== -1;
   });
@@ -374,6 +388,7 @@ function advanceCampaign_(campaign, now, killed) {
     const open = rows.filter(function (q) { return q.status === 'pending' || q.status === 'claimed'; });
     if (rows.length > 0 && open.length === 0) {
       transitionCampaign_(id, [CAMPAIGN_STATUS.running], CAMPAIGN_STATUS.completed, { auto_note: 'All sends finished' });
+      try { notifyCampaignCompleted_(campaign); } catch (e) { /* telling people is best effort; the campaign is done either way */ }
       return 'completed';
     }
     noteAuto_(campaign, (rows.length - open.length) + ' of ' + rows.length + ' sent');

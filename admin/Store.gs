@@ -16,7 +16,7 @@ const SCHEMA = {
     // automatic flow
     'auto_mode', 'auto_started_by', 'auto_started_at', 'seed_run_tag', 'canary_launched_at', 'auto_note', 'list_id'],
   Recipients: ['id', 'campaign_id', 'email', 'first_name', 'last_name', 'company', 'title',
-    'recipient_tz', 'custom', 'assigned_sender', 'status', 'status_reason', 'verify_status'],
+    'recipient_tz', 'custom', 'assigned_sender', 'status', 'status_reason', 'verify_status', 'meeting_at'],
   Queue: ['id', 'campaign_id', 'recipient_id', 'sender_email', 'due_at_utc', 'status',
     'attempts', 'idempotency_key', 'sent_message_id', 'sent_at', 'error', 'tracking_id'],
   Signals: ['ts', 'sender_email', 'kind', 'gmail_message_id', 'in_reply_to', 'from_header',
@@ -81,6 +81,17 @@ const SCHEMA = {
    * (campaign, sender) is the answer. See shared/Approval.gs.
    */
   CampaignApprovals: ['campaign_id', 'sender_email', 'decision', 'decided_at', 'decided_by'],
+
+  /**
+   * Things that need a person, with a lifecycle. Replaces the append-only Incidents log, which
+   * could never resolve: it kept alerts about a sender removed months ago beside a headline that
+   * said everything was fine. An issue is opened when a detector first sees a condition, refreshed
+   * while it persists, and RESOLVED BY THE SYSTEM the moment it clears (admin/Issues.gs).
+   * subject_key identifies the condition ('agent_dead:asha@…'), so it is never opened twice.
+   */
+  Issues: ['id', 'kind', 'subject_key', 'campaign_id', 'sender_email', 'people', 'severity', 'state',
+    'summary', 'detail', 'opened_at', 'last_seen_at', 'resolved_at', 'resolved_by',
+    'assigned_to', 'due_date', 'requester_email', 'notified', 'note'],
   Lists: ['id', 'name', 'created_by', 'created_at', 'member_count', 'source_file', 'status'],
   ListMembers: ['list_id', 'email', 'first_name', 'last_name', 'company', 'title',
     'recipient_tz', 'custom', 'verify_status'],
@@ -156,6 +167,7 @@ const PRIMARY_KEY = {
   Delegations: 'id',
   Tracking: null, // append-only event log
   CampaignApprovals: null, // append-only decisions
+  Issues: 'id',
   Lists: 'id',
   ListMembers: null, // looked up by list_id; rows are replaced wholesale, never patched
 };

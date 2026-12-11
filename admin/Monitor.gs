@@ -38,65 +38,8 @@ function setupHealthMonitoring_() {
 // (healthy) or an incident object. Wrapped individually in runDetectors_ so
 // one throwing can never blind the rest.
 
-/** Nothing sends while this is on — the single most important thing to know immediately. */
-function detectKillSwitch_() {
-  if (!isKillSwitchOn_()) return null;
-  const row = findRow_('Control', 'kill_switch');
-  return {
-    severity: 'critical', detector: 'kill_switch_on',
-    summary: 'Kill switch is ON — nothing is sending',
-    detail: 'Set by ' + (row ? row.updated_by : 'unknown') + ' at ' + (row ? row.updated_at : 'unknown')
-      + '. If this was not deliberate, check Incidents for why (likely a bounce/complaint-rate breach) before turning it back on.',
-  };
-}
 
-/**
- * A sender with no heartbeat means its trigger is gone or its agent lost
- * authorization — sends silently stop with no error anywhere else, since
- * there is no failed Queue row, just an absence of new 'sent' ones.
- *
- * Independent constant from GOVERNANCE.agentStaleMinutes (30) rather than
- * reusing it directly: that value governs per-sender UI staleness display,
- * this one governs when to actively page someone. They happen to match
- * today; keeping them separate means changing one doesn't silently change
- * the other's intent later.
- */
-function detectStaleSenders_() {
-  const now = new Date();
-  const stale = readRows_('Senders').filter(function (s) {
-    if (s.status !== 'active') return false;
-    if (!s.last_heartbeat) return true;
-    return (now - new Date(s.last_heartbeat)) > STALE_SENDER_MIN * 60000;
-  });
-  if (!stale.length) return null;
-  return {
-    severity: 'critical', detector: 'stale_senders',
-    summary: stale.length + ' active sender(s) with no heartbeat in ' + STALE_SENDER_MIN + ' min',
-    detail: stale.map(function (s) { return s.email + ' (last: ' + (s.last_heartbeat || 'never') + ')'; }).join(', ')
-      + '. Their trigger is likely gone or their agent lost authorization — send them the Operations tab\'s Onboard link to re-register.',
-  };
-}
 
-/**
- * Jobs stuck 'pending' well past their due time means an agent is up
- * (heartbeat looks fine) but not actually pulling work — a subtler failure
- * than detectStaleSenders_, since the agent still LOOKS alive.
- */
-function detectQueueBacklog_() {
-  const now = new Date();
-  const overdue = readRows_('Queue', function (q) {
-    return q.status === 'pending' && (now - new Date(q.due_at_utc)) > MONITOR_WINDOW_MIN * 60000;
-  });
-  if (overdue.length < 3) return null;
-  const bySender = {};
-  overdue.forEach(function (q) { bySender[q.sender_email] = (bySender[q.sender_email] || 0) + 1; });
-  return {
-    severity: 'warn', detector: 'queue_backlog',
-    summary: overdue.length + ' send(s) overdue by more than ' + MONITOR_WINDOW_MIN + ' min',
-    detail: Object.keys(bySender).map(function (s) { return s + ': ' + bySender[s]; }).join(', ')
-      + '. Check that sender\'s agent is actually ticking (Health tab), not just reporting a heartbeat.',
-  };
-}
 
 /** Bounce auto-halt already fires (gateway/AgentApi.gs), but a human still needs to be told, not just the kill switch. */
 function detectBounceRate_() {
@@ -128,34 +71,7 @@ function detectVerificationRisk_() {
   };
 }
 
-/**
- * Positive-news detector: the Gmail API being newly reachable means the
- * single-touch restriction and manual reply/filter workflow could both be
- * lifted. Nobody manually re-checks this once it's known to be broken —
- * this makes the good news arrive on its own instead of staying broken by
- * default forever. Reads capabilities off whichever agent last reported them.
- */
-function detectGcpAvailable_() {
-  const senders = readRows_('Senders');
-  const anyGmailApi = senders.some(function (s) { return s.capabilities && s.capabilities.gmailApi === true; });
-  if (!anyGmailApi) return null;
-  return {
-    severity: 'info', detector: 'gcp_available',
-    summary: 'The Gmail API is now reachable from at least one agent',
-    detail: 'docs/GCP_CONSTRAINT.md\'s blocker may be resolved. Worth reconsidering ALLOW_MULTI_TOUCH and automatic '
-      + 'label/filter setup now that the underlying restriction may be gone — re-run ?diagnose=1 to confirm before changing anything.',
-  };
-}
 
-function runDetectors_() {
-  const out = [];
-  [detectKillSwitch_, detectStaleSenders_, detectQueueBacklog_, detectBounceRate_, detectVerificationRisk_, detectGcpAvailable_]
-    .forEach(function (fn) {
-      try { const inc = fn(); if (inc) out.push(inc); }
-      catch (err) { console.error('[monitor] detector failed: ' + fn.name + ': ' + err.message); }
-    });
-  return out;
-}
 
 // ─── Alerting ───────────────────────────────────────────────────────────────
 
@@ -223,80 +139,56 @@ function notifyChat_(inc) {
   }
 }
 
-function recordIncidents_(incidents) {
-  const props = PropertiesService.getScriptProperties();
-  incidents.forEach(function (inc) {
-    const key = 'ALERT_LAST_' + inc.detector;
-    const last = parseInt(props.getProperty(key) || '0', 10);
-    const due = Date.now() - last > ALERT_COOLDOWN_MIN * 60000;
-    let notified = 'suppressed (cooldown)';
-    if (due) {
-      notified = notifyChat_(inc) ? 'chat' : 'no channel configured';
-      props.setProperty(key, String(Date.now()));
-    }
-    appendRow_('Incidents', {
-      ts: new Date(), severity: inc.severity, detector: inc.detector,
-      summary: inc.summary, detail: inc.detail, notified: notified,
-    });
-  });
-}
 
-/** The time-trigger entry point. Also reachable manually from the Health tab for an on-demand check. */
+/**
+ * The 15-minute health trigger. Its job is now narrow: the SELF-TEST, which watches the machinery
+ * (is the gateway answering, does escaping still hold, did an approval register). Everything that
+ * watches the DATA — stuck senders, halted campaigns, bounces — moved to admin/Issues.gs, which
+ * runs every 5 minutes and resolves what clears. A self-test failure is an issue like any other:
+ * it appears, and it goes away by itself when the probe passes again.
+ */
 function runHealthCheck_() {
-  const incidents = runDetectors_();
-
-  // The detectors watch the data — backlogs, bounce rates, stale agents. The
-  // self-test watches the machinery itself: is the gateway answering, does
-  // escaping still hold, did a delegation approve without registering. Those
-  // are the failures that reached real people, and none of them would show up
-  // as an anomaly in the data, because nothing was flowing to be anomalous.
+  const found = [];
   try {
-    const selfTest = runSelfTestProbes_();
-    selfTest.probes.filter(function (p) { return !p.ok; }).forEach(function (p) {
-      incidents.push({
-        severity: p.severity === 'warn' ? 'warn' : 'critical',
-        detector: 'selftest_' + p.name.toLowerCase().replace(/[^a-z]+/g, '_'),
+    runSelfTestProbes_().probes.filter(function (p) { return !p.ok; }).forEach(function (p) {
+      found.push({
+        kind: 'selftest', key: 'selftest:' + p.name.toLowerCase().replace(/[^a-z]+/g, '_'),
+        severity: p.severity === 'warn' ? 'warn' : 'critical', people: 1,
         summary: 'Self-test: ' + p.name,
-        detail: p.detail + (p.repairable ? ' — repairable from the Health tab.' : ''),
+        detail: p.detail + (p.repairable ? ' — repairable from Admin → Diagnostics.' : ''),
       });
     });
   } catch (e) {
-    incidents.push({
-      severity: 'warn', detector: 'selftest_failed',
-      summary: 'The self-test could not run',
-      detail: String(e && e.message || e),
-    });
+    found.push({ kind: 'selftest', key: 'selftest:run', severity: 'warn', people: 1,
+      summary: 'The self-test could not run', detail: String(e && e.message || e) });
   }
-
-  if (incidents.length) recordIncidents_(incidents);
-  return incidents;
+  return runIssueCheck_(new Date(), found, { kinds: ['selftest'] });
 }
 
-/** Admin-callable version for the console — "check now" instead of waiting for the next 15-minute tick. */
+/** Admin-callable "check now": the self-test AND the data check, right away. */
 function runHealthCheckNow() {
   requireAdmin_();
-  const incidents = runHealthCheck_();
-  return { checked: new Date().toISOString(), incidents: incidents };
+  const selfTest = runHealthCheck_();
+  const data = runIssueCheck_(new Date());
+  return { checked: new Date().toISOString(), opened: selfTest.opened + data.opened, resolved: selfTest.resolved + data.resolved };
 }
 
-/** Recent incidents for the Health tab — collapses repeats so one ongoing issue doesn't bury everything else. */
+/**
+ * What the old Health screen calls "recent incidents", now read from Issues: open ones first,
+ * then those resolved in the last week. Same shape as before plus a state, so a resolved alert
+ * can never again be mistaken for a live one.
+ */
 function getRecentIncidents() {
   requireAdmin_();
-  // Incidents stays small at pilot volume (one row per detector firing, most
-  // suppressed by the 30-min cooldown) — reading it whole and slicing in JS
-  // is simpler than hand-rolling a reverse-paginated range read, and correct
-  // at this scale. Revisit if this tab ever grows into the thousands.
-  const rows = readRows_('Incidents').slice(-200).reverse();
-  const byKey = {};
-  const out = [];
-  rows.forEach(function (r) {
-    const key = r.detector + '|' + r.summary;
-    if (byKey[key]) { byKey[key].count++; return; }
-    const item = { ts: r.ts, severity: r.severity, detector: r.detector, summary: r.summary, detail: r.detail, notified: r.notified, count: 1 };
-    byKey[key] = item;
-    out.push(item);
-  });
-  return out.slice(0, 20);
+  ensureTab_('Issues');
+  const weekAgo = Date.now() - 7 * 864e5;
+  return readRows_('Issues', function (i) { return i.state === 'open' || (i.resolved_at && new Date(i.resolved_at).getTime() > weekAgo); })
+    .sort(function (a, b) { return (a.state === 'open' ? 0 : 1) - (b.state === 'open' ? 0 : 1) || new Date(b.opened_at) - new Date(a.opened_at); })
+    .slice(0, 30)
+    .map(function (i) {
+      return { ts: i.opened_at, severity: i.severity, detector: i.kind, summary: i.summary, detail: i.detail,
+        notified: i.notified || 'nobody emailed', count: 1, state: i.state, resolvedAt: i.resolved_at || '', assignedTo: i.assigned_to || '', due: i.due_date || '' };
+    });
 }
 
 /** UI-callable, not editor-only — same reliability reasoning as everything else in this file's header comment. */

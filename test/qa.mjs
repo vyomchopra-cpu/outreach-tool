@@ -1687,6 +1687,282 @@ check('gateway (run for real): each sender sees a campaign until THEY decide, an
   const dec = gw.rows('CampaignApprovals').map((r) => r.sender_email + ':' + r.decision).join();
   if (dec !== 'a@moveinsync.com:approved,b@moveinsync.com:rejected') throw new Error('decisions not recorded per sender: ' + dec);
 });
+// ───── Issues and the Home model ─────
+function issueWorld_(opts = {}) {
+  const app = createFakeApps({ user: 'vyom.chopra@moveinsync.com' });
+  app.bootstrap();
+  const now = new Date('2026-12-10T10:00:00Z'); // a Thursday morning in India
+  const hoursAgo = (h) => new Date(now.getTime() - h * 3600000);
+  const sender = (email, extra = {}) => ({ email, display_name: email.split('@')[0], status: 'active', ramp_start_date: hoursAgo(24 * 30),
+    timezone: 'Asia/Kolkata', last_heartbeat: now, sends_expire_at: '', capabilities: { signals: false }, ...extra });
+  const camp = (id, extra = {}) => ({ id, name: 'Camp ' + id, status: 'running', subject: 's', preheader: 'p', body_source: 'b {{unsubscribe}}',
+    sender_pool: 'asha@moveinsync.com', tz_mode: 'sender', created_by: 'vyom.chopra@moveinsync.com', created_at: hoursAgo(48),
+    auto_mode: '1', auto_started_by: 'vyom.chopra@moveinsync.com', auto_started_at: hoursAgo(48), ...extra });
+  const queued = (campaignId, senderEmail, n, due) => Array.from({ length: n }, (_, i) => ({ id: `${campaignId}-${senderEmail.split('@')[0]}-${i}-q`,
+    campaign_id: campaignId, recipient_id: `${campaignId}-r${senderEmail.split('@')[0]}${i}`, sender_email: senderEmail, due_at_utc: due, status: 'pending', attempts: 0 }));
+  return { app, now, hoursAgo, sender, camp, queued };
+}
+
+check('issues: opened once, refreshed without re-alerting, and resolved by the system when the cause clears', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com', { last_heartbeat: w.hoursAgo(3) })]);   // stopped 3 hours ago
+  app.insert('Campaigns', [w.camp('c1')]);
+  app.insert('Queue', w.queued('c1', 'asha@moveinsync.com', 37, w.hoursAgo(1)));                 // 37 emails due, unsent
+
+  let r = app.call('runIssueCheck_', now);
+  if (r.opened !== 1) throw new Error('expected one issue, got ' + JSON.stringify(r));
+  let issues = app.rows('Issues');
+  if (issues[0].kind !== 'agent_dead' || issues[0].severity !== 'critical' || Number(issues[0].people) !== 37)
+    throw new Error('wrong issue: ' + JSON.stringify(issues[0]));
+  if (!/37 email/.test(issues[0].summary) || !/Asha|asha/.test(issues[0].summary)) throw new Error('summary should name the sender and the size: ' + issues[0].summary);
+  // the sender gets the one-click restart link; the runner and an admin are told too
+  const toAsha = app.stats.mail.find((m) => m.to === 'asha@moveinsync.com');
+  if (!toAsha || !/repair=1/.test(toAsha.body)) throw new Error('the stuck sender did not get a restart link');
+  if (!app.stats.mail.some((m) => m.to === 'vyom.chopra@moveinsync.com')) throw new Error('the runner/admin was not told');
+  const mailAfterOpen = app.stats.mail.length;
+
+  // same condition again: refreshed, not repeated, nobody emailed twice
+  r = app.call('runIssueCheck_', new Date(now.getTime() + 5 * 60000));
+  if (r.opened !== 0 || app.rows('Issues').length !== 1) throw new Error('the same problem was opened twice: ' + JSON.stringify(r));
+  if (app.stats.mail.length !== mailAfterOpen) throw new Error('people were alerted again about the same problem');
+
+  // the sender restarts: it clears itself, no human closes it
+  app.call('updateRow_', 'Senders', 'asha@moveinsync.com', { last_heartbeat: new Date(now.getTime() + 6 * 60000) });
+  r = app.call('runIssueCheck_', new Date(now.getTime() + 7 * 60000));
+  issues = app.rows('Issues');
+  if (r.resolved !== 1 || issues[0].state !== 'resolved' || issues[0].resolved_by !== 'system') throw new Error('did not auto-resolve: ' + JSON.stringify(issues[0]));
+});
+check('issues: the August problem cannot happen — removed senders, idle senders and expired senders raise nothing, and old alerts clear', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  // an idle sender with a stale heartbeat and nothing to send is not "broken"
+  app.insert('Senders', [w.sender('idle@moveinsync.com', { last_heartbeat: w.hoursAgo(72) })]);
+  // a sender whose window ended is not supposed to be sending, however stale
+  app.insert('Senders', [w.sender('expired@moveinsync.com', { last_heartbeat: w.hoursAgo(72), sends_expire_at: w.hoursAgo(24) })]);
+  app.insert('Campaigns', [w.camp('c9', { sender_pool: 'expired@moveinsync.com' })]);
+  app.insert('Queue', w.queued('c9', 'expired@moveinsync.com', 5, w.hoursAgo(2)));
+  app.call('runIssueCheck_', now);
+  if (app.rows('Issues').length !== 0) throw new Error('raised issues for senders that are not meant to be sending: ' + JSON.stringify(app.rows('Issues').map((i) => i.subject_key)));
+
+  // an open alert about a sender that has since been removed resolves itself on the next check
+  app.insert('Issues', [{ id: 'old1', kind: 'agent_dead', subject_key: 'agent_dead:gone@gmail.com', sender_email: 'gone@gmail.com', people: 1,
+    severity: 'critical', state: 'open', summary: 'Sending is stuck on gone', detail: 'x', opened_at: w.hoursAgo(2000), last_seen_at: w.hoursAgo(2000) }]);
+  const r = app.call('runIssueCheck_', now);
+  const old = app.rows('Issues').find((i) => i.id === 'old1');
+  if (r.resolved !== 1 || old.state !== 'resolved') throw new Error('a stale alert for a removed sender stayed open');
+  if (app.call('buildHomeModel_', now).issues.length !== 0) throw new Error('Home still shows a resolved alert');
+});
+check('issues: kill switch, release-needed, waiting-too-long and failed-stop are raised; a person pressing Stop is not a problem', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com')]);
+  app.insert('Campaigns', [
+    w.camp('hold', { status: 'canary_wait', auto_note: 'Needs a person: bounces cannot be detected here and only 0% of the list is verified safe' }),
+    w.camp('wait', { status: 'awaiting_approval', auto_started_at: w.hoursAgo(6), auto_note: 'Waiting for approval: waiting on x' }),
+    w.camp('broke', { status: 'paused', auto_note: 'Stopped: a test email failed (asha: boom)' }),
+    w.camp('manual', { status: 'paused', auto_note: 'Stopped by vyom.chopra@moveinsync.com' }),
+  ]);
+  app.insert('Control', [{ key: 'kill_switch', value: 'on', updated_at: now, updated_by: 'vyom.chopra@moveinsync.com' }]);
+  app.call('runIssueCheck_', now);
+  const keys = app.rows('Issues').map((i) => i.subject_key).sort();
+  const want = ['campaign_stopped:broke', 'kill_switch_on', 'needs_release:hold', 'waiting_approval:wait'];
+  if (keys.join() !== want.join()) throw new Error('raised ' + keys.join(', ') + ' — wanted ' + want.join(', '));
+  app.call('updateRow_', 'Control', 'kill_switch', { value: 'off' });
+  app.call('runIssueCheck_', new Date(now.getTime() + 300000));
+  if (app.rows('Issues').find((i) => i.kind === 'kill_switch_on').state !== 'resolved') throw new Error('turning the kill switch off did not clear its issue');
+});
+check('the self-test and the data check each resolve only their own issues, so they never close each other\'s', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com')]);
+  const open = (id, kind, key) => ({ id, kind, subject_key: key, people: 1, severity: 'warn', state: 'open', summary: id, detail: 'd', opened_at: w.hoursAgo(1), last_seen_at: now });
+  app.insert('Issues', [open('st', 'selftest', 'selftest:gateway'), open('ag', 'agent_dead', 'agent_dead:nobody@moveinsync.com')]);
+  // the 5-minute data check finds nothing, so it closes the data issue — but must leave the self-test one alone
+  app.call('runIssueCheck_', now);
+  let rows = app.rows('Issues');
+  if (rows.find((i) => i.id === 'st').state !== 'open') throw new Error('the data check closed a self-test issue');
+  if (rows.find((i) => i.id === 'ag').state !== 'resolved') throw new Error('the data check did not close its own cleared issue');
+  // and the other way round: a passing self-test closes self-test issues only
+  app.call('updateRow_', 'Issues', 'ag', { state: 'open', resolved_at: '', resolved_by: '' });
+  app.call('runIssueCheck_', now, [], { kinds: ['selftest'] });
+  rows = app.rows('Issues');
+  if (rows.find((i) => i.id === 'st').state !== 'resolved') throw new Error('a passing self-test did not clear its own issue');
+  if (rows.find((i) => i.id === 'ag').state !== 'open') throw new Error('the self-test closed a data issue');
+});
+check('home: problems are ranked by people affected x time open, and every number comes from one source', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com'), w.sender('dev@moveinsync.com')]);
+  app.insert('Campaigns', [w.camp('big', { sender_pool: 'asha@moveinsync.com' }), w.camp('small', { sender_pool: 'dev@moveinsync.com' })]);
+  const row = (id, key, people, hours, sev = 'warn') => ({ id, kind: 'bounce_rate', subject_key: key, campaign_id: '', sender_email: '', people, severity: sev,
+    state: 'open', summary: id, detail: 'd', opened_at: w.hoursAgo(hours), last_seen_at: now });
+  // 500 people open for 1h (score 1000) outranks 5 people open for 100h (score 505)
+  app.insert('Issues', [row('small-old', 'k1', 5, 100), row('big-new', 'k2', 500, 1), row('tie-warn', 'k3', 10, 0), row('tie-crit', 'k4', 10, 0, 'critical')]);
+  const m = app.call('buildHomeModel_', now);
+  if (m.issues.map((i) => i.id).join() !== 'big-new,small-old,tie-crit,tie-warn') throw new Error('wrong order: ' + m.issues.map((i) => i.id + ':' + i.score).join(' '));
+  if (m.verdict.open !== m.issues.length || m.verdict.open !== 4) throw new Error('the headline count disagrees with the list');
+  if (m.senders.ready !== 2 || m.senders.total !== 2) throw new Error('sender count: ' + JSON.stringify(m.senders));
+});
+check('home: replies and bounces are never shown as zero when they cannot be seen; meetings are marked as logged by hand', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com'), w.sender('dev@moveinsync.com', { capabilities: { signals: true } })]);
+  app.insert('Campaigns', [w.camp('blind', { sender_pool: 'asha@moveinsync.com' }), w.camp('seen', { sender_pool: 'dev@moveinsync.com' })]);
+  const recips = (cid, n) => Array.from({ length: n }, (_, i) => ({ id: `${cid}-r${i}`, campaign_id: cid, email: `${cid}${i}@example.com`, status: 'sent', custom: {} }));
+  app.insert('Recipients', [...recips('blind', 10), ...recips('seen', 100)]);
+  app.insert('Queue', [...w.queued('blind', 'asha@moveinsync.com', 0, now), ...Array.from({ length: 100 }, (_, i) => ({ id: `s${i}`, campaign_id: 'seen', recipient_id: `seen-r${i}`,
+    sender_email: 'dev@moveinsync.com', due_at_utc: now, status: 'sent', sent_at: now }))]);
+  ['seen-r0', 'seen-r1', 'seen-r2'].forEach((id) => app.call('updateRow_', 'Recipients', id, { status: 'bounced' }));   // 3 of 100 = 3.0%
+  ['seen-r3', 'seen-r4'].forEach((id) => app.call('updateRow_', 'Recipients', id, { status: 'replied' }));
+  app.call('updateRow_', 'Recipients', 'seen-r5', { meeting_at: now });
+  const m = app.call('buildHomeModel_', now);
+  const blind = m.campaigns.find((c) => c.id === 'blind').metrics;
+  const seen = m.campaigns.find((c) => c.id === 'seen').metrics;
+  if (blind.bounces.state !== 'unavailable' || blind.replies.state !== 'unavailable') throw new Error('an unobservable number was presented as measured: ' + JSON.stringify(blind));
+  if ('pct' in blind.bounces || 'count' in blind.bounces) throw new Error('an unobservable bounce metric still carries a number');
+  if (seen.bounces.state !== 'measured' || seen.bounces.pct !== 3 || seen.bounces.limit !== 3 || seen.bounces.over) throw new Error('bounces wrong: ' + JSON.stringify(seen.bounces));
+  if (seen.replies.pct !== 2 || seen.meetings.count !== 1 || seen.meetings.state !== 'manual') throw new Error('replies/meetings wrong: ' + JSON.stringify(seen));
+  if (m.capabilities.replyDetection || m.capabilities.bounceDetection) throw new Error('capabilities claim detection that one sender lacks');
+  if (!m.notices.some((n) => /can't see replies or bounces/.test(n))) throw new Error('the screen is not told to explain the missing numbers');
+  if (!m.notices.some((n) => /one email per person/.test(n))) throw new Error('the single-touch limitation is not stated');
+  // an empty system is its own state, not a healthy one
+  const e = issueWorld_(); e.app.insert('Senders', [e.sender('asha@moveinsync.com')]);
+  if (e.app.call('buildHomeModel_', e.now).state !== 'empty') throw new Error('no campaigns should be the "empty" state');
+});
+check('assigning a problem: needs a colleague and a date, tells them, and it shows as overdue once the date passes', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com')]);
+  app.insert('Issues', [{ id: 'i1', kind: 'bounce_rate', subject_key: 'bounce_rate', people: 20, severity: 'critical', state: 'open', summary: 'Too many bounced',
+    detail: 'd', opened_at: w.hoursAgo(5), last_seen_at: now }]);
+  const bad = (fn) => { try { fn(); return false; } catch (e) { return true; } };
+  if (!bad(() => app.call('assignIssue', 'i1', 'someone@gmail.com', '2026-12-12'))) throw new Error('assigned to an outside address');
+  if (!bad(() => app.call('assignIssue', 'i1', 'asha@moveinsync.com', 'next week'))) throw new Error('accepted a vague date');
+  app.resetStats();
+  app.call('assignIssue', 'i1', 'asha@moveinsync.com', '2026-12-12', 'please clean the list');
+  if (!app.stats.mail.some((m) => m.to === 'asha@moveinsync.com' && /2026-12-12/.test(m.body))) throw new Error('the assignee was not told, with the date');
+  const open = app.call('buildHomeModel_', now).issues[0];
+  if (open.assignedTo !== 'asha@moveinsync.com' || open.overdue) throw new Error('assignment not shown, or overdue too early: ' + JSON.stringify(open));
+  const later = app.call('buildHomeModel_', new Date('2026-12-14T10:00:00Z')).issues[0];
+  if (!later.overdue) throw new Error('it did not turn overdue after the due date');
+});
+check('opt-outs with no reply detection: a recorded daily check, and pasted opt-outs are suppressed at once', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com')]);
+  app.insert('Campaigns', [w.camp('c1')]);
+  app.insert('Queue', [{ id: 'q1', campaign_id: 'c1', recipient_id: 'c1-r1', sender_email: 'asha@moveinsync.com', due_at_utc: w.hoursAgo(30), status: 'sent', sent_at: w.hoursAgo(30) }]);
+  app.call('runIssueCheck_', now);
+  if (!app.rows('Issues').some((i) => i.kind === 'optout_check_overdue' && i.state === 'open')) throw new Error('a sender who has been sending was never asked to check opt-outs');
+  app.call('markOptoutsChecked', 'asha@moveinsync.com', 'stop1@example.com, stop2@example.com');
+  const supp = app.rows('Suppression').map((s) => s.email).sort().join();
+  if (supp !== 'stop1@example.com,stop2@example.com') throw new Error('pasted opt-outs were not suppressed: ' + supp);
+  if (app.rows('Issues').find((i) => i.kind === 'optout_check_overdue').state !== 'resolved') throw new Error('recording the check did not clear the reminder');
+});
+check('finished campaigns tell the person who asked for them, and a clearing problem tells the people it was sent to', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com')]);
+  app.insert('Campaigns', [w.camp('c1', { request_ref: '12/01/2026 11:00:00|mimi@moveinsync.com' })]);
+  app.call('notifyCampaignCompleted_', app.rows('Campaigns')[0]);
+  const told = app.stats.mail.map((m) => m.to);
+  if (!told.includes('mimi@moveinsync.com') || !told.includes('vyom.chopra@moveinsync.com')) throw new Error('requester/runner not told: ' + told.join());
+  if (!app.stats.mail.every((m) => /can(no|')t yet see|cannot yet see/.test(m.body) || !/Finished/.test(m.subject))) throw new Error('the finish notice claims reply data it does not have');
+  // a requester told about a problem is told when it is over
+  app.insert('Campaigns', [w.camp('c2', { status: 'paused', auto_note: 'Stopped: a test email failed', request_ref: 'x|mimi@moveinsync.com' })]);
+  app.resetStats();
+  app.call('runIssueCheck_', now);
+  if (!app.stats.mail.some((m) => m.to === 'mimi@moveinsync.com')) throw new Error('the requester was not told about the problem with their campaign');
+  app.call('updateRow_', 'Campaigns', 'c2', { status: 'running' });
+  app.resetStats();
+  app.call('runIssueCheck_', new Date(now.getTime() + 300000));
+  if (!app.stats.mail.some((m) => m.to === 'mimi@moveinsync.com' && /^Resolved/.test(m.subject))) throw new Error('the requester was not told it was resolved');
+});
+// ───── GATES: pinned. These exist because senders were burning the sending infrastructure before this tool.
+// A change to any of them must be a deliberate edit of THIS test, in review — never a side effect of a UI change.
+check('GATE values are pinned: window, caps ramp, test-send age, bounce limit, retries, single-touch', () => {
+  const app = createFakeApps();
+  const v = (code) => app.eval(`JSON.stringify(${code})`);
+  const expect = (label, code, want) => { const got = JSON.parse(v(code)); if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${label} changed: ${JSON.stringify(got)} (pinned ${JSON.stringify(want)})`); };
+  expect('send window', 'SEND_WINDOW', { startHour: 9, endHour: 17 });
+  expect('daily cap ramp', 'DAILY_CAP_RAMP', [{ afterDays: 0, cap: 10 }, { afterDays: 7, cap: 15 }, { afterDays: 14, cap: 20 }]);
+  expect('bounce halt', 'GOVERNANCE.bounceRateHaltPct', 3);
+  expect('complaint halt', 'GOVERNANCE.complaintRateHaltPct', 0.1);
+  expect('test send must be younger than (hours)', 'GOVERNANCE.seedSendMaxAgeHours', 24);
+  expect('max send attempts', 'GOVERNANCE.maxSendAttempts', 3);
+  expect('multi-touch stays off until replies can be detected', 'ALLOW_MULTI_TOUCH', false);
+  const caps = JSON.parse(v('DAILY_CAP_RAMP')).map((r) => r.cap);
+  if (Math.max(...caps) > 20) throw new Error('a daily cap above 20 per sender');
+});
+check('GATE: only five go first, and the rest wait for a release', () => {
+  const app = createFakeApps(); app.bootstrap();
+  const many = Array.from({ length: 40 }, (_, i) => ({ id: 'r' + i, assigned_sender: 'a@x.com' }));
+  if (app.call('pickCanary_', many, 5).length !== 5) throw new Error('the first batch is not five');
+  const w = issueWorld_(); // reuses a populated fake
+  w.app.insert('Senders', [w.sender('a@moveinsync.com')]);
+  w.app.insert('Delegations', [{ id: 'd', requested_by: 'a@moveinsync.com', delegator_email: 'a@moveinsync.com', status: 'approved', approval_mode: 'blanket' }]);
+  w.app.insert('Campaigns', [w.camp('c1', { status: 'preflight_passed', sender_pool: 'a@moveinsync.com', subject: 'Hi {{firstName}}', preheader: 'p',
+    body_source: '<p>Hi {{firstName}}</p><p>{{unsubscribe}}</p>', seed_passed_at: w.now })]);
+  w.app.insert('Recipients', Array.from({ length: 30 }, (_, i) => ({ id: 'c1-r' + i, campaign_id: 'c1', email: `p${i}@example.com`, first_name: 'P', last_name: 'X', company: 'C',
+    title: 'T', assigned_sender: 'a@moveinsync.com', status: 'queued', custom: {} })));
+  w.app.call('launchCampaignCanary', 'c1');
+  if (w.app.rows('Queue').length !== 5) throw new Error('launch scheduled ' + w.app.rows('Queue').length + ' instead of 5');
+  if (w.app.rows('Recipients').filter((r) => r.status === 'queued').length !== 25) throw new Error('the other 25 were not held back');
+});
+check('GATE: a launch needs a test send from the last 24 hours, and preflight must pass', () => {
+  const mk = (seedAgeHours, bodySource) => {
+    const w = issueWorld_();
+    w.app.insert('Senders', [w.sender('a@moveinsync.com')]);
+    w.app.insert('Delegations', [{ id: 'd', requested_by: 'a@moveinsync.com', delegator_email: 'a@moveinsync.com', status: 'approved', approval_mode: 'blanket' }]);
+    w.app.insert('Campaigns', [w.camp('c1', { status: 'preflight_passed', sender_pool: 'a@moveinsync.com', subject: 'Hi {{firstName}}', preheader: 'p',
+      body_source: bodySource, seed_passed_at: new Date(Date.now() - seedAgeHours * 3600000) })]);
+    w.app.insert('Recipients', [{ id: 'c1-r1', campaign_id: 'c1', email: 'p@example.com', first_name: 'P', last_name: 'X', company: 'C', title: 'T', assigned_sender: 'a@moveinsync.com', status: 'queued', custom: {} }]);
+    return w.app;
+  };
+  const GOOD = '<p>Hi {{firstName}}</p><p>{{unsubscribe}}</p>';
+  const refuses = (app, why) => { try { app.call('launchCampaignCanary', 'c1'); } catch (e) { return new RegExp(why, 'i').test(e.message); } return false; };
+  mk(1, GOOD).call('launchCampaignCanary', 'c1');                                          // fresh test send: allowed
+  if (!refuses(mk(25, GOOD), 'seed|re-seed|freshness')) throw new Error('a 25-hour-old test send was accepted');
+  if (!refuses(mk(1, '<p>Hi {{firstName}}</p>'), 'Preflight')) throw new Error('a body with no unsubscribe line was launched');
+  if (!refuses(mk(1, GOOD + '<img src="https://x/y.png">'), 'Preflight')) throw new Error('an image in a first email was launched');
+  if (!refuses(mk(1, GOOD + '<a href="https://a.com/1">a</a><a href="https://a.com/2">b</a>'), 'Preflight')) throw new Error('two links in a first email were launched');
+});
+check('GATE (gateway, run for real): the kill switch stops every job, and a sender can never be handed more than the day\'s cap', () => {
+  const gw = createFakeApps({ project: 'gateway' }); gw.bootstrap();
+  const SECRET = 'k'; const email = 'a@moveinsync.com';
+  gw.insert('Senders', [{ email, display_name: 'A', status: 'active', secret_hash: gw.call('sha256Hex_', SECRET), timezone: 'Asia/Kolkata',
+    ramp_start_date: new Date(Date.now() - 30 * 864e5), last_heartbeat: new Date(), sends_expire_at: '' }]);
+  gw.insert('Campaigns', [{ id: 'c1', name: 'T', status: 'running', subject: 'Hi {{firstName}}', preheader: 'p', body_source: '<p>x {{unsubscribe}}</p>', sender_pool: email, tz_mode: 'sender' }]);
+  const due = new Date(Date.now() - 3600000);
+  gw.insert('Recipients', Array.from({ length: 30 }, (_, i) => ({ id: 'c1-r' + i, campaign_id: 'c1', email: `p${i}@example.com`, first_name: 'P', status: 'scheduled', custom: {} })));
+  gw.insert('Queue', Array.from({ length: 30 }, (_, i) => ({ id: `c1-r${i}-q`, campaign_id: 'c1', recipient_id: 'c1-r' + i, sender_email: email, due_at_utc: due, status: 'pending', attempts: 0 })));
+  const got = gw.call('pollDueJobs', email, SECRET).length;
+  if (got !== 20) throw new Error('a fully-ramped sender should be handed exactly 20 of 30 due jobs, got ' + got);
+  // 15 already sent today -> only 5 more may be handed out
+  for (let i = 0; i < 15; i++) gw.call('updateRow_', 'Queue', `c1-r${i}-q`, { status: 'sent', sent_at: new Date() });
+  const later = gw.call('pollDueJobs', email, SECRET).length;
+  if (later !== 5) throw new Error('with 15 sent today only 5 more are allowed, got ' + later);
+  // kill switch: nothing at all
+  gw.insert('Control', [{ key: 'kill_switch', value: 'on', updated_at: new Date(), updated_by: 'test' }]);
+  if (gw.call('pollDueJobs', email, SECRET).length !== 0) throw new Error('jobs were handed out with the kill switch on');
+});
+check('GATE: opted-out addresses are never imported or attached, and never handed to an agent to send', () => {
+  const app = seededCampaign_();
+  app.insert('Suppression', [{ email: 'gone@example.com', reason: 'unsubscribe', source: 't', added_at: new Date() }]);
+  const r = app.call('importRecipientsCsv', 'c1', 'email,first_name\ngone@example.com,G\nok@example.com,O\n');
+  if (r.suppressed !== 1 || r.imported !== 1) throw new Error('an opted-out address was imported: ' + JSON.stringify(r));
+  const gw = createFakeApps({ project: 'gateway' }); gw.bootstrap();
+  const SECRET = 'k'; const email = 'a@moveinsync.com';
+  gw.insert('Senders', [{ email, display_name: 'A', status: 'active', secret_hash: gw.call('sha256Hex_', SECRET), timezone: 'Asia/Kolkata',
+    ramp_start_date: new Date(Date.now() - 30 * 864e5), last_heartbeat: new Date(), sends_expire_at: '' }]);
+  gw.insert('Campaigns', [{ id: 'c1', name: 'T', status: 'running', subject: 's', preheader: 'p', body_source: 'b {{unsubscribe}}', sender_pool: email, tz_mode: 'sender' }]);
+  gw.insert('Recipients', [{ id: 'c1-r1', campaign_id: 'c1', email: 'gone@example.com', status: 'scheduled', custom: {} }]);
+  gw.insert('Queue', [{ id: 'c1-r1-q', campaign_id: 'c1', recipient_id: 'c1-r1', sender_email: email, due_at_utc: new Date(Date.now() - 60000), status: 'pending', attempts: 0 }]);
+  gw.insert('Suppression', [{ email: 'gone@example.com', reason: 'unsubscribe', source: 't', added_at: new Date() }]);
+  if (gw.call('pollDueJobs', email, SECRET).length !== 0) throw new Error('a suppressed address was handed to an agent');
+  if (gw.rows('Queue')[0].status !== 'cancelled') throw new Error('the pending send to a suppressed address was not cancelled');
+});
 check('every function in gateway/AgentApi.gs is sender-gated by requireSender_(), except the pre-registration paths', () => {
   // Two kinds of deliberate exception, both for the same structural reason:
   // there is no Senders row to check a secret against yet.

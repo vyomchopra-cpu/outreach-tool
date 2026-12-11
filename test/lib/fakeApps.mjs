@@ -91,6 +91,7 @@ export function createFakeApps(options = {}) {
     UrlFetchApp: { fetch() { throw new Error('UrlFetchApp is not available in this fake — stub it in the test'); } },
     ScriptApp: {
       getProjectTriggers: () => state.triggers.map((fn) => ({ getHandlerFunction: () => fn })),
+      getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/ADMINTEST/exec' }),
       newTrigger: (fn) => { const b = { timeBased() { return b; }, everyMinutes() { return b; }, create() { state.triggers.push(fn); } }; return b; },
     },
     ContentService: { createTextOutput: (t) => ({ t, setMimeType() { return this; } }), MimeType: { TEXT: 'TEXT', JSON: 'JSON' } },
@@ -102,6 +103,7 @@ export function createFakeApps(options = {}) {
       computeDigest: (_alg, s) => Array.from(createHash('sha256').update(String(s)).digest()).map((b) => (b > 127 ? b - 256 : b)),
       DigestAlgorithm: { SHA_256: 'SHA_256' },
       formatDate(date, timeZone, pattern) {
+        if (pattern === 'yyyy-MM-dd') return date.toISOString().slice(0, 10);
         if (pattern !== "yyyy-MM-dd'T'HH:mm:ss") throw new Error('unsupported pattern in test fake: ' + pattern);
         const p = new Intl.DateTimeFormat('en-US', {
           timeZone, hour12: false, year: 'numeric', month: '2-digit', day: '2-digit',
