@@ -19,6 +19,7 @@
 import { readFileSync, readdirSync } from 'fs';
 import vm from 'vm';
 import { randomUUID, createHash } from 'crypto';
+import { unzipEntries } from './zip.mjs';
 
 /** The order files were loaded in, for tests that want to assert on it. */
 const api_loadOrder = [];
@@ -99,7 +100,14 @@ export function createFakeApps(options = {}) {
     Utilities: {
       getUuid: () => randomUUID(),
       sleep() {},
-      newBlob: (str) => ({ getBytes: () => Buffer.from(str, 'utf8') }),
+      newBlob: (data, _type, name) => {
+        const bytes = typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(Array.from(data, (b) => (b < 0 ? b + 256 : b)));
+        return { getBytes: () => bytes, getName: () => name || '', getDataAsString: () => bytes.toString('utf8') };
+      },
+      base64Decode: (b64) => Array.from(Buffer.from(b64, 'base64'), (b) => (b > 127 ? b - 256 : b)),
+      unzip: (blob) => unzipEntries(Buffer.from(blob.getBytes())).map((e) => ({
+        getName: () => e.name, getDataAsString: () => e.data.toString('utf8'), getBytes: () => e.data,
+      })),
       computeDigest: (_alg, s) => Array.from(createHash('sha256').update(String(s)).digest()).map((b) => (b > 127 ? b - 256 : b)),
       DigestAlgorithm: { SHA_256: 'SHA_256' },
       formatDate(date, timeZone, pattern) {

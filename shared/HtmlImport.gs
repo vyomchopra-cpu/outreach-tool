@@ -66,3 +66,46 @@ function importEmailHtml_(raw) {
 
   return { fragment: html, warnings: warnings, stats: { bytes: bytes, images: images, links: links } };
 }
+
+/**
+ * The simple editor's output -> safe email HTML.
+ *
+ * People who cannot write HTML type into a rich-text box that produces whatever the browser likes
+ * (divs, spans with inline styles, pasted Word markup). This keeps a short allowlist — paragraphs,
+ * line breaks, bold, italic, underline, links, lists, a heading and a quote — and drops everything
+ * else, so the email always looks the way the template shell makes it look and nothing pasted in can
+ * carry a script, a tracker or a layout that breaks. Links must be http(s) or mailto.
+ */
+function sanitizeSimpleHtml_(html) {
+  let h = String(html == null ? '' : html);
+  ['script', 'style', 'iframe', 'object', 'embed', 'form', 'noscript', 'title', 'svg'].forEach(function (tag) {
+    h = h.replace(new RegExp('<' + tag + '\\b[\\s\\S]*?<\\/' + tag + '\\s*>', 'gi'), '');
+  });
+  h = h.replace(/<!--[\s\S]*?-->/g, '');
+  const allowed = { p: 'p', br: 'br', strong: 'strong', b: 'strong', em: 'em', i: 'em', u: 'u', ul: 'ul', ol: 'ol', li: 'li',
+    h2: 'h2', h3: 'h3', blockquote: 'blockquote', a: 'a', div: 'p' };
+  h = h.replace(/<(\/?)([a-zA-Z0-9]+)([^>]*)>/g, function (m, close, name, attrs) {
+    const tag = allowed[name.toLowerCase()];
+    if (!tag) return '';
+    if (close) return tag === 'br' ? '' : '</' + tag + '>';
+    if (tag === 'br') return '<br>';
+    if (tag === 'a') {
+      const href = /\bhref\s*=\s*("([^"]*)"|'([^']*)')/i.exec(attrs);
+      const url = href ? (href[2] !== undefined ? href[2] : href[3]).trim() : '';
+      return /^(https?:\/\/|mailto:)/i.test(url) ? '<a href="' + url.replace(/"/g, '&quot;') + '">' : '<a>';
+    }
+    return '<' + tag + '>';
+  });
+  h = h.replace(/<p>(\s|&nbsp;|<br>)*<\/p>/gi, '');
+  h = h.replace(/(<\/p>)\s*(<p>)/gi, '$1\n$2');
+  return h.trim();
+}
+
+/** The opt-out line and postal address every email must carry. Added once; never duplicated. */
+function withComplianceFooter_(html) {
+  const h = String(html || '');
+  if (h.indexOf('{{unsubscribe}}') !== -1) return h;
+  return h + '\n<p style="margin:28px 0 0;color:#8b949e;font-size:12px;line-height:1.5;">'
+    + 'Not relevant? Reply, or write to {{unsubscribe}}, and I won\'t contact you again.<br>'
+    + 'MoveInSync Technologies, Bengaluru, India</p>';
+}

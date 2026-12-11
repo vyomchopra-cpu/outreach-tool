@@ -27,6 +27,19 @@ function newListId_() {
  */
 function createListFromCsv(name, csvText, sourceFile) {
   const admin = requireAdmin_();
+  return createListCore_(admin, name, csvText, sourceFile);
+}
+
+/**
+ * The same, from a file dropped on the screen: CSV text, or an Excel workbook as base64 (kind 'xlsx').
+ * Nothing is read from Drive — the bytes come from the person's own browser.
+ */
+function createListFromFile(name, fileName, kind, content) {
+  const admin = requireAdmin_();
+  return createListCore_(admin, name, contactFileToCsv_(fileName, kind, content), fileName);
+}
+
+function createListCore_(admin, name, csvText, sourceFile) {
   const cleanName = String(name || '').trim();
   if (!cleanName) throw new Error('Give the list a name');
   if (cleanName.length > LIST_NAME_MAX) throw new Error('List names are limited to ' + LIST_NAME_MAX + ' characters');
@@ -34,7 +47,7 @@ function createListFromCsv(name, csvText, sourceFile) {
   ensureTab_('ListMembers');
 
   const rows = parseCsv_(csvText).map(normalizeCsvRow_);
-  if (rows.length === 0) throw new Error('That CSV has no rows');
+  if (rows.length === 0) throw new Error('That file has no rows');
   if (rows.length > LIST_MAX_MEMBERS) {
     throw new Error('That file has ' + rows.length + ' rows — lists are limited to ' + LIST_MAX_MEMBERS + '. Split it into two lists.');
   }
@@ -68,7 +81,7 @@ function createListFromCsv(name, csvText, sourceFile) {
         list_id: id, email: email,
         first_name: row.first_name || '', last_name: row.last_name || '',
         company: row.company || '', title: row.title || '',
-        recipient_tz: row.recipient_tz || '', custom: custom, verify_status: '',
+        recipient_tz: row.recipient_tz || '', custom: custom, verify_status: '', member_id: id + ':' + email,
       });
     });
     if (members.length === 0) throw new Error('No valid email addresses found in that file');
@@ -83,6 +96,78 @@ function createListFromCsv(name, csvText, sourceFile) {
   logEvent_(admin, 'admin_action', { detail: { action: 'create_list', listId: id, name: cleanName,
     total: result.total, saved: result.saved, invalid: result.invalid, duplicates: result.duplicates } });
   return result;
+}
+
+/** Verified-bad addresses: they would bounce, so they are left out rather than sent to. */
+function riskyBuckets_() {
+  return ['invalid', 'disposable', 'spamtrap'];
+}
+
+/**
+ * What a list looks like in plain numbers, so the screen can say "42 of 600 look risky and will be
+ * skipped" instead of making someone read a table. suppressedNow and previouslyEmailed are computed
+ * against today's opt-out list and every earlier campaign.
+ */
+function listSummary(listId) {
+  requireAdmin_();
+  return listSummary_(listId);
+}
+
+function listSummary_(listId) {
+  const list = findRow_('Lists', listId);
+  if (!list) throw new Error('No such list');
+  const members = readRows_('ListMembers', function (m) { return m.list_id === listId; });
+  const suppressed = suppressionSet_();
+  const contacted = {};
+  readRows_('Recipients', function (r) { return r.status === 'sent' || r.status === 'replied' || r.status === 'bounced'; })
+    .forEach(function (r) { contacted[String(r.email).toLowerCase()] = true; });
+  const out = { id: list.id, name: list.name, total: members.length, risky: 0, unverified: 0, safe: 0, suppressed: 0, previouslyEmailed: 0,
+    verificationOn: reoonConfigured_() };
+  members.forEach(function (m) {
+    const email = String(m.email).toLowerCase();
+    if (suppressed[email]) out.suppressed++;
+    if (contacted[email]) out.previouslyEmailed++;
+    if (!m.verify_status) out.unverified++;
+    else if (riskyBuckets_().indexOf(m.verify_status) !== -1) out.risky++;
+    else if (m.verify_status === 'safe' || m.verify_status === 'valid') out.safe++;
+  });
+  out.sendable = out.total - out.suppressed - out.risky;
+  return out;
+}
+
+/**
+ * Checks a saved list's addresses with Reoon, in chunks that each save their progress, so a long
+ * list simply needs another press. This is "verify when the list comes in": it happens on the
+ * list, before any campaign exists, so a bad address is known before anyone plans to send to it.
+ */
+function verifyListWithReoon(listId) {
+  const admin = requireAdmin_();
+  const apiKey = reoonApiKey_();
+  if (!apiKey) throw new Error('Address checking is not switched on yet — an admin needs to add the Reoon key.');
+  const todo = readRows_('ListMembers', function (m) { return m.list_id === listId && !m.verify_status && m.member_id; });
+  if (todo.length === 0) return { checked: 0, remaining: 0, buckets: {} };
+  const startedAt = Date.now();
+  const buckets = {};
+  let checked = 0;
+  for (let i = 0; i < todo.length; i += REOON_BATCH_SIZE) {
+    if (Date.now() - startedAt > REOON_TIME_BUDGET_MS) break;
+    const chunk = todo.slice(i, i + REOON_BATCH_SIZE);
+    const responses = UrlFetchApp.fetchAll(chunk.map(function (m) { return { url: reoonUrlFor_(m.email, apiKey), muteHttpExceptions: true }; }));
+    const patches = {};
+    chunk.forEach(function (m, idx) {
+      let bucket = 'unknown';
+      try {
+        const code = responses[idx].getResponseCode();
+        bucket = code === 200 ? reoonClassify_(JSON.parse(responses[idx].getContentText()).status) : 'error_http_' + code;
+      } catch (e) { bucket = 'error_parse'; }
+      patches[m.member_id] = { verify_status: bucket };
+      buckets[bucket] = (buckets[bucket] || 0) + 1;
+    });
+    withLock_(function () { updateRows_('ListMembers', patches); });
+    checked += chunk.length;
+  }
+  logEvent_(admin, 'admin_action', { detail: { action: 'verify_list', listId: listId, checked: checked, buckets: buckets } });
+  return { checked: checked, remaining: todo.length - checked, buckets: buckets };
 }
 
 /** Active lists with what an operator needs to choose one: size, age, how much is verified. */
@@ -144,7 +229,7 @@ function attachListToCampaign_(listId, campaignId, actor) {
   const pool = String(campaign.sender_pool || '').split(',').filter(Boolean);
   if (pool.length === 0) throw new Error('Choose at least one sender before adding a list');
 
-  const result = { added: 0, alreadyOnCampaign: 0, suppressed: 0, missingTimezone: 0, previouslyEmailed: 0 };
+  const result = { added: 0, alreadyOnCampaign: 0, suppressed: 0, risky: 0, missingTimezone: 0, previouslyEmailed: 0 };
   withLock_(function () {
     const members = readRows_('ListMembers', function (m) { return m.list_id === listId; });
     const onCampaign = {};
@@ -160,6 +245,7 @@ function attachListToCampaign_(listId, campaignId, actor) {
       const email = String(m.email).toLowerCase();
       if (onCampaign[email]) { result.alreadyOnCampaign++; return; }
       if (suppressed[email]) { result.suppressed++; return; }
+      if (riskyBuckets_().indexOf(m.verify_status) !== -1) { result.risky++; return; }
       if (campaign.tz_mode === 'recipient' && !m.recipient_tz) { result.missingTimezone++; return; }
       if (contactedBefore[email]) result.previouslyEmailed++;
       onCampaign[email] = true;

@@ -1963,6 +1963,135 @@ check('GATE: opted-out addresses are never imported or attached, and never hande
   if (gw.call('pollDueJobs', email, SECRET).length !== 0) throw new Error('a suppressed address was handed to an agent');
   if (gw.rows('Queue')[0].status !== 'cancelled') throw new Error('the pending send to a suppressed address was not cancelled');
 });
+check('Excel files: the first sheet is read the way Excel wrote it, and a dropped .xlsx becomes a saved list', () => {
+  const buf = readFileSync('test/fixtures/contacts.xlsx');
+  const app = seededCampaign_();
+  const b64 = buf.toString('base64');
+  // the workbook's FIRST sheet is worksheets/sheet2.xml (sheet1.xml is a decoy tab): the relationships must be followed
+  const csv = app.call('xlsxBase64ToCsv_', b64);
+  if (/WRONG SHEET/.test(csv)) throw new Error('read the wrong tab instead of following the workbook');
+  const lines = csv.split('\n');
+  if (lines[0] !== 'Email,First Name,Company Name,Job Title,Region') throw new Error('headings wrong: ' + lines[0]);
+  if (!lines[1].includes('"Acme & Sons"') && !lines[1].includes('Acme & Sons')) throw new Error('an XML entity was not decoded: ' + lines[1]);
+  if (!lines[2].includes('Rich Text Co')) throw new Error('rich text (two runs) was not joined: ' + lines[2]);
+  if (!/^bad@example.com,,Rich Text Co,Head of Ops,12$/.test(lines[2])) throw new Error('a sparse row (missing cell) shifted columns: ' + lines[2]);
+  if (!lines[3].startsWith('dev@example.com,Dev,,Head of Fleet')) throw new Error('an inline-string cell / skipped column was wrong: ' + lines[3]);
+  // through the saved-list path: aliases, dedupe (DEV@ = dev@), invalid, and the extra column kept as a merge field
+  const made = app.call('createListFromFile', 'From Excel', 'contacts.xlsx', 'xlsx', b64);
+  if (made.saved !== 3 || made.duplicates !== 1 || made.invalid !== 1) throw new Error('counts wrong: ' + JSON.stringify(made));
+  const m = app.rows('ListMembers').find((x) => x.email === 'asha.k@example.com');
+  if (m.company !== 'Acme & Sons' || m.title !== 'CTO' || m.custom.Region !== 'South') throw new Error('member fields wrong: ' + JSON.stringify(m));
+  // friendly failures
+  const msg = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+  if (!/real Excel/.test(msg(() => app.call('createListFromFile', 'X', 'x.xlsx', 'xlsx', Buffer.from('not a zip at all').toString('base64')))))
+    throw new Error('a non-Excel file did not get a plain-English error');
+  if (!/email column/.test(msg(() => app.call('createListFromFile', 'Y', 'y.csv', 'csv', 'Name,Company\nA,B\n'))))
+    throw new Error('a file with no email column did not get a plain-English error');
+  if (!/empty/.test(msg(() => app.call('createListFromFile', 'Z', 'z.csv', 'csv', '   '))))
+    throw new Error('an empty file did not get a plain-English error');
+});
+check('lists: summary says it in numbers, verification happens on the list, and verified-bad addresses are left out', () => {
+  const app = seededCampaign_();
+  app.state.props.set('REOON_API_KEY', 'k');
+  app.sandbox.UrlFetchApp = { fetchAll: (reqs) => reqs.map((r) => {
+    const n = Number(decodeURIComponent(r.url).match(/person(\d+)@/)[1]);
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: n % 5 === 0 ? 'invalid' : 'safe' }) };
+  }) };
+  const made = app.call('createListFromCsv', 'L', bigCsv_(100), 'l.csv');
+  app.insert('Suppression', [{ email: 'person1@example.com', reason: 'unsubscribe', source: 't', added_at: new Date() }]);
+  let sum = app.call('listSummary', made.id);
+  if (sum.unverified !== 100 || sum.total !== 100 || sum.suppressed !== 1 || !sum.verificationOn) throw new Error('summary before verifying: ' + JSON.stringify(sum));
+  const r = app.call('verifyListWithReoon', made.id);
+  if (r.checked !== 100 || r.remaining !== 0) throw new Error('did not verify everyone: ' + JSON.stringify(r));
+  sum = app.call('listSummary', made.id);
+  if (sum.risky !== 20 || sum.safe !== 80 || sum.unverified !== 0) throw new Error('summary after verifying: ' + JSON.stringify(sum));
+  if (sum.sendable !== 100 - 1 - 20) throw new Error('"people who will actually get it" should be total - opted out - risky: ' + sum.sendable);
+  if (app.call('verifyListWithReoon', made.id).checked !== 0) throw new Error('a second run re-checked (and re-billed) everyone');
+  // attaching leaves the verified-bad out, and says so
+  const att = app.call('attachListToCampaign', made.id, 'c1');
+  if (att.risky !== 20 || att.suppressed !== 1 || att.added !== 79) throw new Error('attach did not skip the risky ones: ' + JSON.stringify(att));
+  if (app.rows('Recipients').some((x) => Number(x.email.match(/person(\d+)@/)[1]) % 5 === 0)) throw new Error('a verified-bad address reached the campaign');
+});
+check('the simple editor: anything but a short allowlist is dropped, links must be safe, and the opt-out line is added once', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync('shared/HtmlImport.gs', 'utf8'), ctx);
+  const dirty = '<div onclick="x()">Hi <b style="color:red">there</b></div><script>alert(1)</script>'
+    + '<p><a href="javascript:evil()">bad</a> <a href="https://ok.com/x" target="_blank" onclick="y()">ok</a></p>'
+    + '<span style="font-size:99px">keep this text</span><img src="x" onerror="z()"><table><tr><td>cell text</td></tr></table>'
+    + '<style>p{display:none}</style><iframe src="https://evil"></iframe><p>&nbsp;</p>';
+  const clean = ctx.sanitizeSimpleHtml_(dirty);
+  ['<script', 'onclick', 'onerror', 'style', '<img', '<table', '<td', '<span', '<iframe', 'javascript:', 'target=', 'alert(', 'display:none'].forEach((bad) => {
+    if (clean.toLowerCase().includes(bad)) throw new Error('survived the simple editor: ' + bad + ' in ' + clean);
+  });
+  if (!clean.includes('<p>Hi <strong>there</strong></p>')) throw new Error('lost real content: ' + clean);
+  if (!clean.includes('keep this text') || !clean.includes('cell text')) throw new Error('dropped text it should have kept: ' + clean);
+  if (!clean.includes('<a href="https://ok.com/x">ok</a>')) throw new Error('a safe link was damaged: ' + clean);
+  if (clean.includes('href="javascript')) throw new Error('an unsafe link survived');
+  if (/<p>\s*<\/p>/.test(clean)) throw new Error('an empty paragraph survived');
+  const once = ctx.withComplianceFooter_(clean);
+  if ((once.match(/\{\{unsubscribe\}\}/g) || []).length !== 1 || !/Bengaluru/.test(once)) throw new Error('footer not added exactly once');
+  if (ctx.withComplianceFooter_(once) !== once) throw new Error('the footer was added twice');
+});
+check('the Checks step says each guardrail in plain English, and blocks exactly what the server would refuse', () => {
+  const me = 'vyom.chopra@moveinsync.com';
+  const app = seededCampaign_([me, 'asha@moveinsync.com']);
+  app.insert('Delegations', []);   // seededCampaign_ already made blanket delegations for both
+  const csv = 'Email,First Name\n' + Array.from({ length: 100 }, (_, i) => `person${i}@example.com,P${i}`).join('\n');
+  const list = app.call('createListFromCsv', 'L', csv, 'l.csv');
+  app.insert('Suppression', [1, 2, 3, 4, 5].map((n) => ({ email: `person${n}@example.com`, reason: 'unsubscribe', source: 't', added_at: new Date() })));
+  const input = { subject: 'Quick note, {{firstName}}', preheader: 'A thought', bodySource: '<p>Hi {{firstName}},</p><p>Hello there.</p><p>Write to {{unsubscribe}} to stop.</p>',
+    senderPool: [me, 'asha@moveinsync.com', 'newbie@moveinsync.com'], listId: list.id };
+  let r = app.call('reviewDraft', input);
+  const text = (id) => (r.checks.find((c) => c.id === id) || {}).text || '';
+  const level = (id) => (r.checks.find((c) => c.id === id) || {}).level;
+  if (!/95 of 100 people will get this.*5 asked not to be emailed/.test(text('list'))) throw new Error('list line: ' + text('list'));
+  if (!/pressing Send is your approval/.test(text('sender:' + me))) throw new Error('self: ' + text('sender:' + me));
+  if (!/already said yes/.test(text('sender:asha@moveinsync.com'))) throw new Error('blanket: ' + text('sender:asha@moveinsync.com'));
+  if (!/isn't set up yet.*invitation/.test(text('sender:newbie@moveinsync.com'))) throw new Error('new: ' + text('sender:newbie@moveinsync.com'));
+  if (!/working day.*finishing around \d{4}-\d{2}-\d{2}/.test(text('schedule'))) throw new Error('schedule: ' + text('schedule'));
+  if (r.estimate.finishesOn && [0, 6].includes(new Date(r.estimate.finishesOn + 'T12:00:00Z').getUTCDay())) throw new Error('finish date falls on a weekend: ' + r.estimate.finishesOn);
+  if (level('verify') !== 'warn' || !/can't see bounces/.test(text('verify'))) throw new Error('unverified list should warn honestly: ' + text('verify'));
+  if (!r.ok) throw new Error('a fine campaign was blocked: ' + JSON.stringify(r.checks.filter((c) => c.level === 'block')));
+  if (!/9am–5pm India time/.test(text('window')) || !/five|few first/.test(text('first5')) || !/One email per person/.test(text('single'))) throw new Error('missing the how-it-goes-out facts');
+
+  // each blocking problem shows up as a block, in words
+  const blocked = (patch, id) => { const x = app.call('reviewDraft', { ...input, ...patch }); return x.checks.find((c) => c.id === id && c.level === 'block') && !x.ok; };
+  if (!blocked({ bodySource: '<p>Hi {{firstName}}</p>' }, 'unsubscribe_present')) throw new Error('no opt-out line was not blocked');
+  if (!blocked({ bodySource: input.bodySource + '<img src="https://x/y.png">' }, 'no_images_first_touch')) throw new Error('an image was not blocked');
+  if (!blocked({ subject: 'About [[the thing]]' }, 'template_placeholders_filled')) throw new Error('leftover fill-in text was not blocked');
+  if (!blocked({ listId: '' }, 'list')) throw new Error('no list was not blocked');
+  if (!blocked({ senderPool: [] }, 'senders')) throw new Error('no sender was not blocked');
+  // checking addresses is switched on: an unchecked list is blocked; once checked, risky ones are named
+  app.state.props.set('REOON_API_KEY', 'k');
+  app.sandbox.UrlFetchApp = { fetchAll: (reqs) => reqs.map((q) => { const n = Number(decodeURIComponent(q.url).match(/person(\d+)@/)[1]);
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: n % 10 === 0 ? 'invalid' : 'safe' }) }; }) };
+  r = app.call('reviewDraft', input);
+  if (level('verify') !== 'block' || r.ok) throw new Error('an unchecked list was allowed through while checking is on');
+  app.call('verifyListWithReoon', list.id);
+  r = app.call('reviewDraft', input);
+  if (!r.ok || !/look risky and are being left out/.test(text('verify'))) throw new Error('after checking: ' + text('verify') + ' ok=' + r.ok);
+  if (!/85 of 100 people will get this/.test(text('list'))) throw new Error('after checking, the count should drop the risky and opted-out: ' + text('list'));
+});
+check('Send refuses an unchecked list when checking is on (before creating anything), and the simple editor\'s body is cleaned and given an opt-out line', () => {
+  const me = 'vyom.chopra@moveinsync.com';
+  const app = seededCampaign_([me]);
+  app.rows('Campaigns'); // c1 from the helper exists; use a clean slate for the count below
+  const list = app.call('createListFromCsv', 'L', bigCsv_(30), 'l.csv');
+  app.state.props.set('REOON_API_KEY', 'k');
+  app.sandbox.UrlFetchApp = { fetchAll: (reqs) => reqs.map(() => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: 'safe' }) })) };
+  const before = app.rows('Campaigns').length;
+  const input = { name: 'N', subject: 'Hi {{firstName}}', preheader: 'p', bodyMode: 'simple', senderPool: [me], listId: list.id, tzMode: 'sender',
+    bodySource: '<div>Hello {{firstName}}</div><script>alert(1)</script><p><b>Bold</b> ask.</p>' };
+  let msg = ''; try { app.call('startAutoCampaign', input); } catch (e) { msg = e.message; }
+  if (!/Check this list's addresses first/.test(msg)) throw new Error('an unchecked list was sent: ' + msg);
+  if (app.rows('Campaigns').length !== before) throw new Error('a refusal left a half-made campaign behind');
+  app.call('verifyListWithReoon', list.id);
+  const r = app.call('startAutoCampaign', input);
+  if (!r.started) throw new Error('did not start: ' + JSON.stringify(r));
+  const body = app.rows('Campaigns').find((c) => c.id === r.campaignId).body_source;
+  if (/script|<div/.test(body) || !body.includes('<strong>Bold</strong>') || (body.match(/\{\{unsubscribe\}\}/g) || []).length !== 1)
+    throw new Error('the stored body was not cleaned / given exactly one opt-out line: ' + body);
+});
 check('every function in gateway/AgentApi.gs is sender-gated by requireSender_(), except the pre-registration paths', () => {
   // Two kinds of deliberate exception, both for the same structural reason:
   // there is no Senders row to check a secret against yet.

@@ -94,7 +94,7 @@ const SCHEMA = {
     'assigned_to', 'due_date', 'requester_email', 'notified', 'note'],
   Lists: ['id', 'name', 'created_by', 'created_at', 'member_count', 'source_file', 'status'],
   ListMembers: ['list_id', 'email', 'first_name', 'last_name', 'company', 'title',
-    'recipient_tz', 'custom', 'verify_status'],
+    'recipient_tz', 'custom', 'verify_status', 'member_id'],
 };
 
 /**
@@ -169,7 +169,7 @@ const PRIMARY_KEY = {
   CampaignApprovals: null, // append-only decisions
   Issues: 'id',
   Lists: 'id',
-  ListMembers: null, // looked up by list_id; rows are replaced wholesale, never patched
+  ListMembers: 'member_id', // list_id + ':' + email, so verification can patch a member in place
 };
 
 /** Global kill switch, checked by the agent every tick before it does anything else. */

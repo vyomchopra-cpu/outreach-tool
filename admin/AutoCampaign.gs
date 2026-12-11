@@ -92,9 +92,10 @@ function estimateForSelection_(listId, senderEmails) {
  */
 function previewDraftContent(input) {
   requireAdmin_();
+  const body = input.bodyMode === 'simple' ? withComplianceFooter_(sanitizeSimpleHtml_(input.bodySource)) : String(input.bodySource || '');
   return previewCampaign_({
     subject: String(input.subject || ''), preheader: String(input.preheader || ''),
-    body_source: String(input.bodySource || ''), sender_pool: (input.senderPool || []).filter(Boolean).join(','),
+    body_source: body, sender_pool: (input.senderPool || []).filter(Boolean).join(','),
   }, {});
 }
 
@@ -116,6 +117,16 @@ function startAutoCampaign(input) {
   const pool = (input.senderPool || []).filter(Boolean);
   if (pool.length === 0) throw new Error('Choose at least one sender');
   if (!input.listId) throw new Error('Choose a list');
+
+  // A list whose addresses are meant to be checked must have been checked. Done BEFORE anything is created, so a
+  // refusal leaves no half-made campaign behind. (Checking is switched on by adding the Reoon key.)
+  const summary = listSummary_(input.listId);
+  if (summary.verificationOn && summary.unverified > 0) {
+    throw new Error('Check this list\'s addresses first — ' + summary.unverified + ' haven\'t been checked yet, and bad ones would bounce.');
+  }
+  if (summary.sendable <= 0) throw new Error('Nobody on this list can be emailed (they have all opted out or look risky).');
+  // The simple editor hands over rich text; reduce it to a safe subset and make sure the opt-out line is there.
+  if (input.bodyMode === 'simple') input = Object.assign({}, input, { bodySource: withComplianceFooter_(sanitizeSimpleHtml_(input.bodySource)) });
 
   const campaignId = createCampaign(input);
   const attached = attachListToCampaign_(input.listId, campaignId, actor);
