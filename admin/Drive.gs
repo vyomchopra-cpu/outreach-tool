@@ -167,7 +167,9 @@ function importListFromRequest(requestRef, index, listName) {
   const got = pulledLink_(actor, callerRole_(), requestRef, index, 'list');
   const file = readDriveLink_(got.link);
   const name = String(listName || '').trim() || (file.name.replace(/\.[^.]+$/, '') + ' — ' + new Date().toISOString().slice(0, 10));
-  const result = createListCore_(actor, name, contactFileToCsv_(file.name, file.kind === 'xlsx' ? 'xlsx' : 'csv', file.content), file.name);
+  const info = contactFileInfo_(file.name, file.kind === 'xlsx' ? 'xlsx' : 'csv', file.content);
+  const result = createListCore_(actor, name, info.csv, file.name);
+  if (info.guessed) result.emailColumn = info.guessed;
   logEvent_(actor, 'admin_action', { detail: { action: 'drive_read', for: 'list', fileId: file.fileId, name: file.name, bytes: file.bytes, request: String(requestRef) } });
   return Object.assign({ fileName: file.name }, result);
 }

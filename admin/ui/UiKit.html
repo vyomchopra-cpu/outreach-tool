@@ -12,6 +12,27 @@
       if (window.SAMPLE && window.SAMPLE.on) { window.ui.toast('This is sample data — nothing was changed.'); return true; }
       return false;
     },
+    /**
+     * A starter file for the contact list: the headings we understand and two made-up rows to overwrite.
+     * Built in the page (no server call). The UTF-8 mark at the front is so Excel shows non-English names correctly.
+     */
+    downloadSampleList: function () {
+      const csv = '\uFEFFEmail,First Name,Last Name,Company,Title\r\n'
+        + 'jane.doe@example.com,Jane,Doe,Example Corp,Head of Operations\r\n'
+        + 'sam.rao@example.com,Sam,Rao,Sample Industries,VP Engineering\r\n';
+      try {
+        const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+        const a = document.createElement('a');
+        a.href = url; a.download = 'contact-list-template.csv';
+        document.body.appendChild(a); a.click();
+        setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
+        window.ui.toast('Template downloaded — replace the two example rows with your people.');
+      } catch (e) {
+        window.ui.toast('Couldn\'t start the download. Make a file with the headings: Email, First Name, Last Name, Company, Title.');
+      }
+    },
+    /** The one-line explanation that sits beside the template link. */
+    sampleListHint: 'Needs an <strong>Email</strong> column; First Name, Last Name, Company and Title are optional. Any extra column becomes a field you can use in the email, like {{Region}}.',
     chip: function (tone, text) { return '<span class="chip ' + (tone || '') + '">' + esc(text) + '</span>'; },
     plural: function (n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); },
     day: function (iso) {

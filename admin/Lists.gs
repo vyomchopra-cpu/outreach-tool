@@ -43,7 +43,10 @@ function createListFromCsv(name, csvText, sourceFile) {
  */
 function createListFromFile(name, fileName, kind, content) {
   const admin = requireMember_();
-  return createListCore_(admin, name, contactFileToCsv_(fileName, kind, content), fileName);
+  const info = contactFileInfo_(fileName, kind, content);
+  const result = createListCore_(admin, name, info.csv, fileName);
+  if (info.guessed) result.emailColumn = info.guessed; // so the page can say which column it used
+  return result;
 }
 
 function createListCore_(admin, name, csvText, sourceFile) {

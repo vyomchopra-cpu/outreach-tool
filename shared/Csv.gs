@@ -4,6 +4,21 @@
  * commas ("Acme, Inc."). No external dependency available inside Apps Script.
  */
 function parseCsv_(text) {
+  const rows = parseCsvRows_(text, ',');
+  if (rows.length === 0) return [];
+  const headers = rows[0].map(function (h) { return h.trim(); });
+  return rows.slice(1)
+    .filter(function (r) { return r.some(function (v) { return v.trim() !== ''; }); })
+    .map(function (r) {
+      const obj = {};
+      headers.forEach(function (h, i) { obj[h] = (r[i] || '').trim(); });
+      return obj;
+    });
+}
+
+/** The raw grid: an array of rows, each an array of cells, split on `delimiter` (comma by default). */
+function parseCsvRows_(text, delimiter) {
+  const delim = delimiter || ',';
   const rows = [];
   let row = [];
   let field = '';
@@ -20,7 +35,7 @@ function parseCsv_(text) {
       }
     } else if (c === '"') {
       inQuotes = true;
-    } else if (c === ',') {
+    } else if (c === delim) {
       row.push(field); field = '';
     } else if (c === '\n') {
       row.push(field); field = '';
@@ -30,16 +45,17 @@ function parseCsv_(text) {
     }
   }
   if (field.length > 0 || row.length > 0) { row.push(field); rows.push(row); }
+  return rows;
+}
 
-  if (rows.length === 0) return [];
-  const headers = rows[0].map(function (h) { return h.trim(); });
-  return rows.slice(1)
-    .filter(function (r) { return r.some(function (v) { return v.trim() !== ''; }); })
-    .map(function (r) {
-      const obj = {};
-      headers.forEach(function (h, i) { obj[h] = (r[i] || '').trim(); });
-      return obj;
-    });
+/** Comma, semicolon or tab — whichever the first few lines use most. Spreadsheets in some locales export semicolons. */
+function sniffCsvDelimiter_(text) {
+  const lines = String(text || '').split(/\r?\n/).filter(function (l) { return l.trim() !== ''; }).slice(0, 5).join('\n');
+  const count = function (ch) { return lines.split(ch).length - 1; };
+  const c = count(','), s = count(';'), t = count('\t');
+  if (t > c && t >= s) return '\t';
+  if (s > c) return ';';
+  return ',';
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -57,7 +73,7 @@ function isValidEmail_(email) {
  * remap a column someone meant as their own merge field.
  */
 const CSV_HEADER_ALIASES = {
-  email: ['email', 'emailaddress', 'workemail', 'businessemail', 'emailid'],
+  email: ['email', 'emailaddress', 'workemail', 'businessemail', 'emailid', 'primaryemail', 'contactemail', 'email1', 'mail', 'emails'],
   first_name: ['firstname', 'givenname', 'fname'],
   last_name: ['lastname', 'surname', 'familyname', 'lname'],
   company: ['company', 'companyname', 'organization', 'organisation', 'accountname'],

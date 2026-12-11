@@ -165,7 +165,8 @@
       return api('importListFromRequest', S.requestRef, idx, '').then(function (r) {
         const skipped = (r.invalid || 0) + (r.duplicates || 0);
         m.className = 'msg good';
-        m.textContent = 'Added ' + ui.num(r.saved) + ' of ' + ui.num(r.total) + ' people from ' + r.fileName + (skipped ? ' — left out ' + (r.invalid || 0) + ' bad addresses and ' + (r.duplicates || 0) + ' repeats' : '') + '.';
+        m.textContent = 'Added ' + ui.num(r.saved) + ' of ' + ui.num(r.total) + ' people from ' + r.fileName + (skipped ? ' — left out ' + (r.invalid || 0) + ' bad addresses and ' + (r.duplicates || 0) + ' repeats' : '') + '.'
+          + (r.emailColumn ? ' We used the "' + r.emailColumn + '" column for the email addresses.' : '');
         S.listId = r.id; S.lists = null; return api('listSavedLists');
       }).then(function (ls) { S.lists = ls; drawLists(); loadSummary(); });
     }
@@ -183,10 +184,12 @@
       $('ncBody').innerHTML = '<div class="sec-title" style="margin-top:6px">Who it goes to</div>'
         + '<div class="surface sky"><label for="ncList">A saved list</label><select id="ncList" style="width:100%;max-width:420px"><option value="">Loading…</option></select>'
         + '<div style="margin:14px 0 6px" class="hint">…or add a new one — drop a CSV or Excel file with an email column:</div>'
-        + '<div class="dropzone" id="ncDrop">Drop a file here, or click to choose<br><span class="hint">CSV or .xlsx · up to 2,000 people</span></div><div id="ncUpMsg" class="msg"></div></div>'
+        + '<div class="dropzone" id="ncDrop">Drop a file here, or click to choose<br><span class="hint">CSV or .xlsx · up to 2,000 people</span></div><div id="ncUpMsg" class="msg"></div>'
+        + '<div class="hint" style="margin-top:8px"><button class="linkish" id="ncSample">Download a sample template</button> &nbsp;·&nbsp; ' + ui.sampleListHint + '</div></div>'
         + '<div id="ncFromReq"></div><div id="ncSummary"></div>'
         + '<div class="sec-title">Who it\'s from</div><div class="surface mint" id="ncSenders">Loading…</div><div id="ncEstimate"></div>';
       ui.dropzone($('ncDrop'), '.csv,.xlsx,.txt,text/csv', onListFile);
+      $('ncSample').onclick = ui.downloadSampleList;
       drawRequestFiles('list', 'ncFromReq');
       Promise.all([S.lists || api('listSavedLists'), S.senders || api('listAvailableSenders')]).then(function (res) {
         S.lists = res[0] || []; S.senders = res[1] || [];
@@ -209,7 +212,8 @@
       }).then(function (r) {
         const skipped = (r.invalid || 0) + (r.duplicates || 0);
         m.className = 'msg good';
-        m.textContent = 'Added ' + ui.num(r.saved) + ' of ' + ui.num(r.total) + ' people' + (skipped ? ' — left out ' + (r.invalid || 0) + ' bad addresses and ' + (r.duplicates || 0) + ' repeats' : '') + '.';
+        m.textContent = 'Added ' + ui.num(r.saved) + ' of ' + ui.num(r.total) + ' people' + (skipped ? ' — left out ' + (r.invalid || 0) + ' bad addresses and ' + (r.duplicates || 0) + ' repeats' : '') + '.'
+          + (r.emailColumn ? ' We used the "' + r.emailColumn + '" column for the email addresses.' : '');
         S.lists = null; S.listId = r.id; return api('listSavedLists');
       }).then(function (ls) { S.lists = ls; drawLists(); loadSummary(); })
         .catch(function (e) { m.className = 'msg bad'; m.textContent = e.message; });

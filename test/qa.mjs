@@ -2808,5 +2808,45 @@ check('Drive pull-in: every way a file can be unusable gives a plain reason, and
   if (!/From a doc/.test(doc.fragment)) throw new Error('a Google Doc was not read: ' + doc.fragment);
 });
 
+
+// ───────────────────────────── untidy contact files ─────────────────────────────
+
+check('contact files: untidy exports import — title rows, semicolons, tabs, an unlabelled email column — and say what they did', () => {
+  const app = seededCampaign_();
+  const info = (name, text) => app.call('contactFileInfo_', name, 'csv', text);
+  // a tidy file is returned byte for byte
+  const tidy = 'Email,First Name,Company\nann@example.com,Ann,"Acme, Inc"\n';
+  if (info('tidy.csv', tidy).csv !== tidy || info('tidy.csv', tidy).guessed) throw new Error('a tidy file was rewritten');
+  // title rows above the headings
+  const titled = 'MFG activity report\nGenerated 12-11-2026\nName,Email Address,Company\nAnn,ann@example.com,"Acme, Inc"\nBo,bo@example.com,Beta\n';
+  const t = app.call('createListFromFile', 'Titled', 'titled.csv', 'csv', titled);
+  if (t.saved !== 2) throw new Error('a title row above the headings broke the import: ' + JSON.stringify(t));
+  if (!app.rows('ListMembers').some((m) => m.email === 'ann@example.com' && m.company === 'Acme, Inc')) throw new Error('a quoted comma was damaged');
+  // semicolons (some locales) and tabs
+  const semi = app.call('createListFromFile', 'Semi', 'semi.csv', 'csv', 'Name;E-mail;Company\nAnn;s1@example.com;Acme\nBo;s2@example.com;Beta\n');
+  if (semi.saved !== 2) throw new Error('a semicolon-separated file failed: ' + JSON.stringify(semi));
+  const tab = app.call('createListFromFile', 'Tabbed', 'tab.csv', 'csv', 'Name\tEmail\tCompany\nAnn\tt1@example.com\tAcme\n');
+  if (tab.saved !== 1) throw new Error('a tab-separated file failed: ' + JSON.stringify(tab));
+  // no heading names an email column, but exactly one column is full of addresses
+  const guess = app.call('createListFromFile', 'Guess', 'g.csv', 'csv', 'Name,Work Mail,Company\nAnn,g1@example.com,Acme\nBo,g2@example.com,Beta\nCy,not given,Gamma\n');
+  if (guess.saved !== 2 || guess.emailColumn !== 'Work Mail') throw new Error('the email-looking column was not used or not reported: ' + JSON.stringify(guess));
+  // refuse to guess between two
+  expectErr_(() => app.call('createListFromFile', 'Two', 'two.csv', 'csv', 'Name,Home,Office\nAnn,a@example.com,b@example.com\nBo,c@example.com,d@example.com\n'),
+    /More than one column .*Home, Office/, 'two email-looking columns');
+  // nothing email-like: say what we saw, and where the template is
+  const none = (() => { try { app.call('createListFromFile', 'None', 'MFG_AZAM_activity.csv', 'csv', 'Name,Company,Phone\nAnn,Acme,123\n'); return ''; } catch (e) { return e.message; } })();
+  if (!/MFG_AZAM_activity\.csv/.test(none) || !/Name, Company, Phone/.test(none) || !/sample template/.test(none) || !/email column/.test(none)) throw new Error('the error does not help: ' + none);
+});
+
+check('contact files: the sample template\'s headings are all ones the importer understands, and both upload screens offer it', () => {
+  const app = seededCampaign_();
+  const kit = readFileSync('admin/ui/UiKit.html', 'utf8');
+  const m = kit.match(/\\uFEFF([^'\\]+)\\r\\n/);
+  if (!m) throw new Error('the template headings were not found in UiKit');
+  const got = m[1].split(',').map((h) => app.call('canonicalCsvColumn_', h));
+  if (got.join() !== 'email,first_name,last_name,company,title') throw new Error('template headings are not understood: ' + got.join());
+  ['NewCampaign', 'Lists'].forEach((f) => { if (!/ui\.downloadSampleList/.test(readFileSync(`admin/ui/${f}.html`, 'utf8'))) throw new Error(f + ' does not offer the template'); });
+});
+
 console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);
 process.exit(fail > 0 ? 1 : 0);

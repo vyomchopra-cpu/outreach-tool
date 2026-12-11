@@ -8,6 +8,7 @@
   <div class="hint" style="margin:4px 0 10px">Drop a CSV or Excel file with an email column. Bad addresses, repeats and anyone who opted out are sorted out for you.</div>
   <div class="dropzone" id="lsDrop">Drop a file here, or click to choose<br><span class="hint">CSV or .xlsx · up to 2,000 people</span></div>
   <div id="lsUpMsg" class="msg"></div>
+  <div class="hint" style="margin-top:8px"><button class="linkish" id="lsSample">Download a sample template</button> &nbsp;·&nbsp; <span id="lsSampleHint"></span></div>
 </div>
 
 <div class="sec-title">Your lists</div>
@@ -96,6 +97,7 @@
       api('archiveList', d.id).then(function () { openId = ''; $('lsDetail').innerHTML = ''; ui.toast('List removed'); load(); }).catch(function (e) { ui.toast(e.message); });
     };
 
+    $('lsSample').onclick = ui.downloadSampleList; $('lsSampleHint').innerHTML = ui.sampleListHint;
     ui.dropzone($('lsDrop'), '.csv,.xlsx,.txt,text/csv', function (file) {
       const m = $('lsUpMsg'); m.className = 'msg'; m.textContent = 'Reading ' + file.name + '…';
       ui.readFile(file).then(function (f) {
@@ -105,7 +107,8 @@
       }).then(function (r) {
         const skipped = (r.invalid || 0) + (r.duplicates || 0);
         m.className = 'msg good';
-        m.textContent = 'Added ' + ui.num(r.saved) + ' of ' + ui.num(r.total) + ' people' + (skipped ? ' — left out ' + (r.invalid || 0) + ' bad addresses and ' + (r.duplicates || 0) + ' repeats' : '') + '.';
+        m.textContent = 'Added ' + ui.num(r.saved) + ' of ' + ui.num(r.total) + ' people' + (skipped ? ' — left out ' + (r.invalid || 0) + ' bad addresses and ' + (r.duplicates || 0) + ' repeats' : '') + '.'
+          + (r.emailColumn ? ' We used the "' + r.emailColumn + '" column for the email addresses.' : '');
         openId = r.id; return load();
       }).catch(function (e) { m.className = 'msg bad'; m.textContent = e.message; });
     });
