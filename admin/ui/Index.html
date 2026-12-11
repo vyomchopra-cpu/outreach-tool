@@ -180,7 +180,8 @@
       <button id="btnToggleKill" class="secondary tiny">toggle</button>
     </div>
     <nav>
-      <button data-tab="compose" class="active">1 · Compose</button>
+      <button data-tab="send" class="active">Send</button>
+      <button data-tab="compose">1 · Compose</button>
       <button data-tab="audience">2 · Audience</button>
       <button data-tab="launch">3 · Launch</button>
       <button data-tab="results">Results</button>
@@ -192,7 +193,8 @@
 </header>
 
 <div class="wrap">
-  <div class="tab active" id="tab-compose"><?!= include_('ui/Compose') ?></div>
+  <div class="tab active" id="tab-send"><?!= include_('ui/Send') ?></div>
+  <div class="tab" id="tab-compose"><?!= include_('ui/Compose') ?></div>
   <div class="tab" id="tab-audience"><?!= include_('ui/Audience') ?></div>
   <div class="tab" id="tab-launch"><?!= include_('ui/Launch') ?></div>
   <div class="tab" id="tab-results"><?!= include_('ui/Results') ?></div>
@@ -226,6 +228,8 @@
     copyDelegation: function (d) { window.copyDelegationLink(d.id); },
     emailInvite: function (d) { window.emailInvite(d.id, 'dgStatus'); },
     useRequest: function (d) { window.useRequest(d.i); },
+    useList: function (d) { window.useList(d.id); },
+    archiveList: function (d) { window.archiveListRow(d.id, d.name); },
     revokeDelegation: function (d) { window.revokeDelegationRow(d.id, d.who); },
     revokeGrant: function (d) { window.revokeGrant(d.email); },
   };
@@ -274,6 +278,7 @@
       $('tab-' + b.dataset.tab).classList.add('active');
       if (b.dataset.tab === 'health') { refreshHealth(); refreshIncidents(); }
       if (b.dataset.tab === 'launch') refreshReadiness();
+      if (b.dataset.tab === 'send' && window.refreshSendTab) window.refreshSendTab();
       if (b.dataset.tab === 'access') refreshGrants();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
@@ -419,6 +424,9 @@
     if (r.draft.sender) {
       document.querySelectorAll('#senders input').forEach(function (c) { c.checked = (c.value === r.draft.sender); });
     }
+    // Say what actually happened: this form lists the fixed sender pool, so an onboarded sender that is not
+    // in it cannot be ticked here (the Send tab lists everyone who can send).
+    const picked = !!r.draft.sender && Array.from(document.querySelectorAll('#senders input')).some(function (c) { return c.checked && c.value === r.draft.sender; });
     const link = function (u, label) {
       return '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(label) + '</a>';
     };
@@ -428,7 +436,7 @@
       + 'Goal: ' + esc(r.goal) + '<br>'
       + (r.launchDate ? 'Wants it by: ' + esc(r.launchDate) + '<br>' : '')
       + (r.preferredSender ? 'Preferred sender: ' + esc(r.preferredSender)
-        + (r.draft.sender ? ' → selected' : ' (not an onboarded sender — pick one below)') + '<br>' : '')
+        + (picked ? ' → selected' : (r.draft.sender ? ' → can send, but is not in this form\'s list — use the Send tab' : ' (not an onboarded sender — pick one below)')) + '<br>' : '')
       + (r.notes ? 'Notes: ' + esc(r.notes) + '<br>' : '')
       + 'Contact list: ' + (r.contactLinks.length ? r.contactLinks.map(function (u, n) { return link(u, 'file ' + (n + 1)); }).join(', ') : 'none given') + '<br>'
       + 'Email copy: ' + (r.copyLinks.length ? r.copyLinks.map(function (u, n) { return link(u, 'file ' + (n + 1)); }).join(', ') : (r.draft.body ? 'pasted in the form (pre-filled below)' : 'none given'))
@@ -611,6 +619,71 @@
       refreshReadiness();
     }).withFailureHandler(fail('importStatus')).importRecipientsCsv(currentCampaignId, pendingCsvText);
   };
+
+  // ── saved lists ───────────────────────────────────────────────
+  let pendingListCsv = '';
+  let pendingListFile = '';
+  $('listFile').onchange = function () {
+    const f = this.files && this.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = function () {
+      pendingListCsv = String(reader.result);
+      pendingListFile = f.name;
+      if (!$('listName').value) $('listName').value = f.name.replace(/\.csv$/i, '');
+      $('btnSaveList').disabled = false;
+      setMsg('listStatus', f.name + ' ready — ' + (pendingListCsv.split(/\r?\n/).filter(function (l) { return l.trim(); }).length - 1) + ' row(s).');
+    };
+    reader.readAsText(f);
+  };
+  $('btnSaveList').onclick = function () {
+    setMsg('listStatus', 'Saving…');
+    $('btnSaveList').disabled = true;
+    google.script.run.withSuccessHandler(function (r) {
+      hideBar();
+      setMsg('listStatus', '"' + r.name + '" saved — ' + r.saved + ' people'
+        + (r.invalid ? ' · ' + r.invalid + ' invalid left out' : '') + (r.duplicates ? ' · ' + r.duplicates + ' repeats left out' : '')
+        + (r.suppressedNow ? ' · ' + r.suppressedNow + ' are on the opt-out list and will be skipped' : '') + '.', 'good');
+      pendingListCsv = ''; $('listName').value = ''; $('listFile').value = '';
+      refreshSavedLists();
+    }).withFailureHandler(function (err) {
+      hideBar(); $('btnSaveList').disabled = false; setMsg('listStatus', clean(err.message), 'bad');
+    }).createListFromCsv($('listName').value, pendingListCsv, pendingListFile);
+  };
+  function refreshSavedLists() {
+    google.script.run.withSuccessHandler(function (lists) {
+      hideBar();
+      $('savedLists').innerHTML = lists.length ? lists.map(function (l) {
+        return '<div class="row"><span><strong>' + esc(l.name) + '</strong>'
+          + '<div class="hint">' + l.memberCount + ' people · saved ' + esc(String(l.createdAt).slice(0, 10)) + ' by ' + esc(l.createdBy)
+          + (l.safePct === null ? ' · not verified yet' : ' · ' + l.safePct + '% of the ' + l.verifiedPct + '% checked are safe') + '</div></span>'
+          + '<span style="display:flex;gap:8px;align-items:center">'
+          + '<button class="tiny" data-act="useList" data-id="' + esc(l.id) + '">Use for this campaign</button>'
+          + '<button class="secondary tiny" data-act="archiveList" data-id="' + esc(l.id) + '" data-name="' + esc(l.name) + '">archive</button>'
+          + '</span></div>';
+      }).join('') : '<div class="empty">No saved lists yet.</div>';
+    }).withFailureHandler(function (err) { hideBar(); $('savedLists').innerHTML = '<div class="msg bad">' + esc(clean(err.message)) + '</div>'; })
+      .listSavedLists();
+  }
+  window.useList = function (id) {
+    if (!currentCampaignId) { setMsg('useListStatus', 'Save the campaign first (Compose), with the senders you want.', 'bad'); return; }
+    setMsg('useListStatus', 'Adding people…');
+    google.script.run.withSuccessHandler(function (r) {
+      hideBar();
+      setMsg('useListStatus', r.added + ' people added'
+        + (r.alreadyOnCampaign ? ' · ' + r.alreadyOnCampaign + ' already on it' : '')
+        + (r.suppressed ? ' · ' + r.suppressed + ' skipped (opted out)' : '')
+        + (r.missingTimezone ? ' · ' + r.missingTimezone + ' skipped (no time zone)' : '')
+        + (r.previouslyEmailed ? ' · note: ' + r.previouslyEmailed + ' were emailed by an earlier campaign' : '') + '.',
+        r.previouslyEmailed || r.missingTimezone ? 'warn' : 'good');
+      refreshReadiness();
+    }).withFailureHandler(fail('useListStatus')).attachListToCampaign(id, currentCampaignId);
+  };
+  window.archiveListRow = function (id, name) {
+    if (!confirm('Archive "' + name + '"? Campaigns already started from it are not affected.')) return;
+    google.script.run.withSuccessHandler(refreshSavedLists).withFailureHandler(fail('useListStatus')).archiveList(id);
+  };
+  refreshSavedLists();
 
   // ── Reoon hard checks ────────────────────────────────────────
   const BUCKET_LABEL = {
@@ -1381,3 +1454,4 @@
   }).getBootstrap();
   refreshReadiness();
 </script>
+<?!= include_('ui/SendScript') ?>

@@ -6,6 +6,21 @@
  */
 
 /**
+ * Per-day cap for one sender, as scheduleSlotForIndex_ wants it: the ramp (10 -> 15 ->
+ * 20 a day), tightened by a fixed interval where the window cannot physically hold
+ * more. Shared by real scheduling and the "how long will this take" estimate, so the
+ * two cannot drift apart.
+ */
+function makeCapLookup_(senderRow, interval, windowMinutes) {
+  return function (dayOffset) {
+    const day = businessDayOffset_(new Date(), dayOffset);
+    const cap = capForSenderToday_(senderRow.ramp_start_date, day, DAILY_CAP_RAMP, senderRow.daily_cap_override || null);
+    // A fixed interval can be the tighter constraint: at 60-minute spacing an
+    // 8-hour window physically holds 9 sends, however high the cap is.
+    return interval ? Math.min(cap, slotsPerWindow_(interval, windowMinutes)) : cap;
+  };
+}
+/**
  * Schedules one sender's slice of recipients, continuing from whatever index
  * that sender already has queued for this campaign (so canary -> release
  * doesn't restart day/slot numbering from zero).
@@ -22,13 +37,7 @@ function planForSender_(campaign, senderEmail, recipients, queuedForCampaign) {
   const alreadyQueued = queuedForCampaign.filter(function (q) { return q.sender_email === senderEmail; }).length;
   const windowMinutes = (SEND_WINDOW.endHour - SEND_WINDOW.startHour) * 60;
   const interval = campaign.interval_minutes ? Number(campaign.interval_minutes) : null;
-  const capLookup = function (dayOffset) {
-    const day = businessDayOffset_(new Date(), dayOffset);
-    const cap = capForSenderToday_(senderRow.ramp_start_date, day, DAILY_CAP_RAMP, senderRow.daily_cap_override || null);
-    // A fixed interval can be the tighter constraint: at 60-minute spacing an
-    // 8-hour window physically holds 9 sends, however high the cap is.
-    return interval ? Math.min(cap, slotsPerWindow_(interval, windowMinutes)) : cap;
-  };
+  const capLookup = makeCapLookup_(senderRow, interval, windowMinutes);
   /**
    * Interval mode anchors on "now" for today only, so a campaign launched
    * mid-window starts immediately rather than at slots already in the past.
@@ -132,34 +141,56 @@ function assertLaunchGatesClear_(campaign) {
 /** Schedules only the first 5 recipients (by import order) and holds everything else back. */
 function launchCampaignCanary(campaignId) {
   const admin = requireAdmin_();
-  const campaign = getCampaign(campaignId);
+  launchCanary_(campaignId, admin, CAMPAIGN_STATUS.canary);
+}
+/**
+ * The first few sends, chosen so EVERY sender in the campaign is represented — the
+ * first five people in import order could all belong to one sender, and a second
+ * sender's setup problem would then go unnoticed until the full release.
+ */
+function pickCanary_(queued, size) {
+  const picked = [];
+  const taken = {};
+  const bySender = {};
+  queued.forEach(function (r) {
+    if (!bySender[r.assigned_sender]) { bySender[r.assigned_sender] = true; picked.push(r); taken[r.id] = true; }
+  });
+  queued.forEach(function (r) { if (picked.length < size && !taken[r.id]) { picked.push(r); taken[r.id] = true; } });
+  return picked.slice(0, Math.max(size, Object.keys(bySender).length));
+}
+/**
+ * Does the work of launchCampaignCanary without a signed-in user, so the automatic
+ * flow's background trigger can call it. The public wrapper above is the only gate;
+ * `actor` is a name for the audit log ('system:auto-advance' for the trigger).
+ */
+function launchCanary_(campaignId, actor, toStatus) {
+  const campaign = getCampaign_noAuth_(campaignId);
   assertLaunchGatesClear_(campaign);
-
   const queued = readRows_('Recipients', function (r) { return r.campaign_id === campaignId && r.status === 'queued'; });
   if (queued.length === 0) throw new Error('No queued recipients to launch');
-
-  const canary = queued.slice(0, 5);
+  const canary = pickCanary_(queued, 5);
   scheduleRecipients_(campaign, canary);
-  transitionCampaign_(campaignId, [CAMPAIGN_STATUS.preflight_passed], CAMPAIGN_STATUS.canary);
-  logEvent_(admin, 'admin_action', { campaignId: campaignId, detail: { action: 'launch_canary', count: canary.length } });
+  transitionCampaign_(campaignId, [CAMPAIGN_STATUS.preflight_passed], toStatus, { canary_launched_at: new Date() });
+  logEvent_(actor, 'admin_action', { campaignId: campaignId, detail: { action: 'launch_canary', count: canary.length } });
 }
-
 /** Schedules everyone still queued, after an admin has reviewed the canary's real sends. */
 function releaseCanary(campaignId) {
   const admin = requireAdmin_();
-  const campaign = getCampaign(campaignId);
-  if (campaign.status !== CAMPAIGN_STATUS.canary) throw new Error('Campaign is not in canary status (is: ' + campaign.status + ')');
-
+  releaseCanary_(campaignId, admin);
+}
+function releaseCanary_(campaignId, actor) {
+  const campaign = getCampaign_noAuth_(campaignId);
+  // 'releasing' is the automatic flow's own claim — allowed so a run that stopped part-way can be repeated.
+  const from = [CAMPAIGN_STATUS.canary, CAMPAIGN_STATUS.canary_wait, CAMPAIGN_STATUS.releasing];
+  if (from.indexOf(campaign.status) === -1) throw new Error('Campaign is not waiting for release (is: ' + campaign.status + ')');
   const remaining = readRows_('Recipients', function (r) { return r.campaign_id === campaignId && r.status === 'queued'; });
   const lastDue = scheduleRecipients_(campaign, remaining);
-
-  transitionCampaign_(campaignId, [CAMPAIGN_STATUS.canary], CAMPAIGN_STATUS.running, {
+  transitionCampaign_(campaignId, from, CAMPAIGN_STATUS.running, {
     canary_released_at: new Date(),
     projected_completion: lastDue ? lastDue.toISOString().slice(0, 10) : campaign.projected_completion,
   });
-  logEvent_(admin, 'admin_action', { campaignId: campaignId, detail: { action: 'release_canary', count: remaining.length } });
+  logEvent_(actor, 'admin_action', { campaignId: campaignId, detail: { action: 'release_canary', count: remaining.length } });
 }
-
 /**
  * Exec self-approval — a named sender in the campaign's pool confirming they
  * stand behind this content going out under their name (README: "per-campaign
@@ -174,7 +205,10 @@ function approveCampaignAsExec(campaignId) {
   if (pool.indexOf(email) === -1) {
     throw new Error('Not authorized: ' + email + ' is not in this campaign\'s sender pool');
   }
-  updateRow_('Campaigns', campaignId, { exec_approved_by: email, exec_approved_at: new Date() });
+  // This sender's own answer, recorded against this sender. It no longer stamps the
+  // campaign as a whole: with several senders, one person approving must not clear
+  // the gate for the rest (shared/Approval.gs).
+  recordCampaignApproval_(campaignId, email, 'approved', email);
   logEvent_(email, 'admin_action', { campaignId: campaignId, detail: { action: 'exec_approve' } });
 }
 

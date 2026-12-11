@@ -1,5 +1,25 @@
 <!-- Step 4 + suppression. Included by ui/Index.html. -->
 <div class="card">
+  <h2><span class="num">▤</span> Saved lists</h2>
+  <div class="hint">
+    Upload a list once and use it on any campaign. Common column names are understood
+    (<code>Email</code>, <code>First Name</code>, <code>Company Name</code>, <code>Job Title</code>); anything else becomes a merge field.
+    Using a list copies it into the campaign and shares the people across the senders you chose.
+  </div>
+  <div class="cols">
+    <div>
+      <label>List name</label>
+      <input type="text" id="listName" placeholder="India enterprise — Q1">
+      <input type="file" id="listFile" accept=".csv,text/csv" style="margin-top:8px">
+      <button id="btnSaveList" disabled style="margin-top:8px">Save list</button>
+      <div id="listStatus" class="msg"></div>
+    </div>
+    <div class="hint" style="padding-top:26px">Up to 10,000 people per list. Invalid and repeated addresses are left out and counted for you.</div>
+  </div>
+  <div id="savedLists" style="margin-top:12px">Loading…</div>
+  <div id="useListStatus" class="msg"></div>
+</div>
+<div class="card">
   <h2><span class="num">4</span> Recipients</h2>
   <div class="hint">
     Required: <code>email</code>. Recognised: <code>first_name</code>, <code>last_name</code>,

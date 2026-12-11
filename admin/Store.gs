@@ -12,7 +12,9 @@ const SCHEMA = {
   Campaigns: ['id', 'name', 'status', 'subject', 'preheader', 'body_source', 'sender_pool',
     'tz_mode', 'send_window', 'interval_minutes', 'created_by', 'created_at',
     'exec_approved_by', 'exec_approved_at', 'seed_passed_at', 'canary_released_at',
-    'projected_completion', 'track_opens', 'track_clicks', 'request_ref'],
+    'projected_completion', 'track_opens', 'track_clicks', 'request_ref',
+    // automatic flow
+    'auto_mode', 'auto_started_by', 'auto_started_at', 'seed_run_tag', 'canary_launched_at', 'auto_note', 'list_id'],
   Recipients: ['id', 'campaign_id', 'email', 'first_name', 'last_name', 'company', 'title',
     'recipient_tz', 'custom', 'assigned_sender', 'status', 'status_reason', 'verify_status'],
   Queue: ['id', 'campaign_id', 'recipient_id', 'sender_email', 'due_at_utc', 'status',
@@ -66,6 +68,22 @@ const SCHEMA = {
    */
   Tracking: ['ts', 'kind', 'campaign_id', 'recipient_id', 'sender_email',
     'url', 'user_agent', 'machine_suspected'],
+
+  /**
+   * Saved audiences. A list outlives any one campaign: attaching it to a campaign
+   * COPIES its members into Recipients (sender assignment happens then, against that
+   * campaign's own sender pool), so the same list can be reused with different
+   * senders. Archived rather than deleted — campaigns started from it keep their
+   * history.
+   */
+  /**
+   * One row per sender's decision on one campaign. Append-only; the latest row for
+   * (campaign, sender) is the answer. See shared/Approval.gs.
+   */
+  CampaignApprovals: ['campaign_id', 'sender_email', 'decision', 'decided_at', 'decided_by'],
+  Lists: ['id', 'name', 'created_by', 'created_at', 'member_count', 'source_file', 'status'],
+  ListMembers: ['list_id', 'email', 'first_name', 'last_name', 'company', 'title',
+    'recipient_tz', 'custom', 'verify_status'],
 };
 
 /**
@@ -95,6 +113,33 @@ function ensureSchema_() {
   });
 }
 
+/**
+ * Creates one tab (with its header) if it does not exist yet. Lets a feature that
+ * adds a tab work the first time it is used, instead of waiting for someone to
+ * remember to run the bootstrap step after a deploy.
+ */
+function ensureTab_(tabName) {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  if (ss.getSheetByName(tabName)) return;
+  const sheet = ss.insertSheet(tabName);
+  sheet.getRange(1, 1, 1, SCHEMA[tabName].length).setValues([SCHEMA[tabName]]);
+}
+
+/**
+ * Brings the Sheet's tabs and header rows up to date with SCHEMA, once per
+ * release: the last version it migrated for is remembered in Control. Releases
+ * keep appending columns (tracking flags, request_ref, ...) and a header that is
+ * missing makes those fields silently unwritable. Called when the console loads;
+ * the check is one small read, the migration itself runs only after a deploy.
+ */
+function migrateSchemaIfNeeded_() {
+  const row = findRow_('Control', 'schema_version');
+  if (row && row.value === AGENT_VERSION) return false;
+  ensureSchema_();
+  upsertRow_('Control', { key: 'schema_version', value: AGENT_VERSION, updated_at: new Date(), updated_by: 'system:migrate' });
+  return true;
+}
+
 // Primary key per tab. null = append-only log, no update/delete by design.
 const PRIMARY_KEY = {
   Senders: 'email',
@@ -110,6 +155,9 @@ const PRIMARY_KEY = {
   Incidents: null,
   Delegations: 'id',
   Tracking: null, // append-only event log
+  CampaignApprovals: null, // append-only decisions
+  Lists: 'id',
+  ListMembers: null, // looked up by list_id; rows are replaced wholesale, never patched
 };
 
 /** Global kill switch, checked by the agent every tick before it does anything else. */
@@ -128,6 +176,7 @@ const JSON_COLUMNS = {
   Recipients: ['custom'],
   Events: ['detail'],
   Senders: ['capabilities'],
+  ListMembers: ['custom'],
 };
 
 function sheet_(tabName) {
@@ -274,6 +323,25 @@ function updateRows_(tabName, patchesByKey) {
   }
   if (updated) sheet.getRange(2, lo + 1, lastRow - 1, width).setValues(block);
   return { updated: updated, missing: keys.filter(function (k) { return !found[k]; }) };
+}
+
+/** The rows approvalStateFromData_ (shared/Approval.gs) needs, for one campaign. */
+function approvalInputsFor_(campaign) {
+  ensureTab_('CampaignApprovals');
+  return {
+    senders: readRows_('Senders'),
+    delegations: readRows_('Delegations', function (d) { return d.status === 'approved'; }),
+    approvals: readRows_('CampaignApprovals', function (a) { return a.campaign_id === campaign.id; }),
+  };
+}
+
+/** Records one sender's decision on one campaign. decidedBy differs from the sender only when they are the operator sending as themselves. */
+function recordCampaignApproval_(campaignId, senderEmail, decision, decidedBy) {
+  ensureTab_('CampaignApprovals');
+  appendRow_('CampaignApprovals', {
+    campaign_id: campaignId, sender_email: senderEmail, decision: decision,
+    decided_at: new Date(), decided_by: decidedBy || senderEmail,
+  });
 }
 
 /**

@@ -33,7 +33,7 @@ Column order below is authoritative — `Store.gs` bootstraps headers from it an
 |---|---|---|
 | `id` | string | `c47` style |
 | `name` | string | |
-| `status` | enum | `draft` · `preflight_passed` · `canary` · `running` · `paused` · `completed` · `halted` |
+| `status` | enum | `draft` · `preflight_passed` · `canary` · `running` · `paused` · `completed` · `halted` — plus, for the automatic flow, `awaiting_approval` · `seeding` · `canary_wait` · `releasing` |
 | `subject` | string | Merge tags allowed. Merged **unescaped** — it is plain text, so `&amp;` would be shown literally. |
 | `preheader` | string | The grey preview line beside the subject. Own template, own merge tags. Rendered into a hidden, escaped, padded block; excluded from the plain-text part. |
 | `body_source` | text | Single source of truth. Renderer produces both HTML and plain text from this. `{{token}}` is HTML-escaped; `{{{token}}}` inserts raw HTML. |
@@ -48,6 +48,8 @@ Column order below is authoritative — `Store.gs` bootstraps headers from it an
 | `projected_completion` | date | Computed at launch, shown to the admin, stored for honesty |
 | `track_opens` / `track_clicks` | bool | Per-campaign tracking choices, set on the Compose step. Blank (campaigns created before these existed) means the defaults in `shared/Config.gs`: opens on, clicks off. Appended last, so older rows read blank. |
 | `request_ref` | string | The campaign-request form response this was started from (`<submitted-at>|<requester email>`), or blank. Lets the request list show which requests already have a campaign. Appended last. |
+| `auto_mode`, `auto_started_by`, `auto_started_at`, `auto_note` | | The automatic flow (`docs/AUTO_FLOW.md`): flag, who pressed Send, when, and the one-line status shown on the Send tab. |
+| `seed_run_tag`, `canary_launched_at`, `list_id` | | Which test-email batch belongs to this run, when the first sends were scheduled, and the saved list it was built from. |
 
 ## `Recipients`
 
@@ -77,6 +79,31 @@ Column order below is authoritative — `Store.gs` bootstraps headers from it an
 | `sent_message_id` | string | RFC `Message-ID`. Joined against `In-Reply-To` for reply matching. |
 | `sent_at`, `error` | | |
 | `tracking_id` | string? | Opaque per-send id for open/click tracking, minted at poll time and persisted so an open weeks later still resolves. Blank when tracking is off, and for seed and test sends. Never contains or encodes the recipient address. |
+
+## `Lists` and `ListMembers`
+
+A saved audience that outlives any one campaign. Attaching a list **copies** its members into `Recipients`
+(senders are assigned then, against that campaign's own pool), so editing or archiving a list never changes
+mail already queued.
+
+| `Lists` column | Notes |
+|---|---|
+| `id`, `name` | Names are unique among active lists |
+| `created_by`, `created_at`, `member_count`, `source_file` | |
+| `status` | `active` · `archived` |
+
+| `ListMembers` column | Notes |
+|---|---|
+| `list_id`, `email` | |
+| `first_name`, `last_name`, `company`, `title`, `recipient_tz` | |
+| `custom` | JSON — every other CSV column, kept as merge fields |
+| `verify_status` | Reoon result, carried onto the campaign's recipients when attached |
+
+## `CampaignApprovals`
+
+Append-only: one row per sender's decision on one campaign (`campaign_id`, `sender_email`, `decision`
+`approved`/`rejected`, `decided_at`, `decided_by`). The latest row per (campaign, sender) is the answer;
+see `shared/Approval.gs`.
 
 ## `Signals`
 

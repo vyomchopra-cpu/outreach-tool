@@ -381,28 +381,9 @@ function revokeDelegation(delegationId) {
  * anything on their behalf.
  */
 function execApprovalStatus_(campaign) {
-  const pool = String(campaign.sender_pool || '').split(',').filter(Boolean);
-  if (!pool.length) return { ok: false, pending: [], reason: 'no sender assigned' };
-  if (campaign.exec_approved_at) {
-    return { ok: true, pending: [], via: 'explicit', approvedBy: campaign.exec_approved_by };
-  }
-
-  const now = new Date();
-  const senders = {};
-  readRows_('Senders').forEach(function (s) { senders[s.email] = s; });
-
-  const blanket = {};
-  readRows_('Delegations', function (d) {
-    return d.status === 'approved' && d.approval_mode === 'blanket';
-  }).forEach(function (d) {
-    // An expired window is not standing permission for anything.
-    if (senderState_(senders[d.delegator_email], now).canSend) blanket[d.delegator_email] = true;
-  });
-
-  const pending = pool.filter(function (email) { return !blanket[email]; });
-  return pending.length
-    ? { ok: false, pending: pending, reason: 'waiting on ' + pending.join(', ') }
-    : { ok: true, pending: [], via: 'blanket' };
+  // One verdict per sender (shared/Approval.gs); the same function the sender's own
+  // review queue uses, so the console and the sender can never disagree.
+  return approvalStateFromData_(campaign, approvalInputsFor_(campaign));
 }
 
 /**

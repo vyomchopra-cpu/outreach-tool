@@ -12,6 +12,42 @@ belongs in the commit message and the file it touched, not here.
 
 ---
 
+## [0.19.0] — 2026-12-11
+
+### Added
+- **The Send tab: sender → list → content → Send.** Choose who it goes from and
+  a saved list, write or load the content, press Send. The campaign then
+  carries itself: each sender is asked for their OK, a test email goes out from
+  every sender, the first few real emails go out (at least one per sender), and —
+  if they look healthy — the rest are scheduled and sent 09:00–17:00 India time,
+  weekdays, within each sender's daily limit. The screen shows where each
+  campaign is, what it is waiting for, and how long a list will take **before**
+  you press Send. See `docs/AUTO_FLOW.md`.
+- **Saved lists.** Upload a list once (Audience tab), reuse it on any campaign,
+  with today's opt-outs applied each time and a warning if people were emailed
+  by an earlier campaign. Common column names (Email, First Name, Company Name,
+  Job Title) are understood.
+- **Approval is per sender.** Before, one sender approving cleared a campaign
+  for everyone in it. Now each sender's OK is their own.
+- A **background step** advances campaigns every 5 minutes (installed the first
+  time you press Send; there is a button under Operations).
+
+### Changed
+- **Big lists work.** Importing, verifying and scheduling a 1,500-person list
+  used to need about 600 sheet operations per 300 people and would time out;
+  it is now a handful of operations whatever the size, and safe to retry.
+- The first few sends now include someone from **every** sender, not just
+  whoever is first in the file.
+- The console updates the Sheet's tabs and columns itself after each release.
+- It never releases the rest of a list it cannot judge: with bounce detection
+  off, release is automatic only for a list verified safe, otherwise it waits and
+  shows a **Release the rest** button.
+
+### Fixed
+- Health monitoring could never install: the console was missing the
+  permission to manage its own triggers. It now has it, so you will see one more
+  Google consent prompt, for "manage this script's own triggers".
+
 ## [0.18.1] — 2026-12-11
 
 ### Fixed

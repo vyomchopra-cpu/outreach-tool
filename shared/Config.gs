@@ -230,7 +230,7 @@ function campaignTracking_(campaign) {
 /** An "open" faster than this after sending is almost certainly a prefetch, not a person. */
 const OPEN_MACHINE_WINDOW_SEC = 10;
 
-const AGENT_VERSION = '0.18.1'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
+const AGENT_VERSION = '0.19.0'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
 
 /**
  * Synthetic queue rows and the throwaway campaign status that go with them.
@@ -291,6 +291,12 @@ const CAMPAIGN_STATUS = {
   paused: 'paused',
   completed: 'completed',
   halted: 'halted',
+  // The automatic flow (admin/AutoCampaign.gs). A campaign started with "Send" moves
+  // through these on its own; the manual path never uses them.
+  awaiting_approval: 'awaiting_approval', // waiting for every sender to agree
+  seeding: 'seeding',                     // test email out from each sender
+  canary_wait: 'canary_wait',             // first few sent, soaking before the rest
+  releasing: 'releasing',                 // scheduling the rest (claimed, so two runs cannot both do it)
 };
 
 /**

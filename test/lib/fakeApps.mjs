@@ -20,10 +20,13 @@ import { readFileSync, readdirSync } from 'fs';
 import vm from 'vm';
 import { randomUUID, createHash } from 'crypto';
 
+/** The order files were loaded in, for tests that want to assert on it. */
+const api_loadOrder = [];
+
 export function createFakeApps(options = {}) {
   const stats = { opens: 0, reads: 0, writes: 0, appends: 0, locks: 0, mail: [] };
   const tables = new Map(); // tab name -> array of rows (row 0 = headers)
-  const state = { user: options.user || 'vyom.chopra@moveinsync.com', lockHeld: false, cache: new Map(), props: new Map() };
+  const state = { user: options.user || 'vyom.chopra@moveinsync.com', lockHeld: false, cache: new Map(), props: new Map(), triggers: [] };
 
   const sheetFor = (name) => {
     const rows = tables.get(name);
@@ -86,7 +89,10 @@ export function createFakeApps(options = {}) {
       getRemainingDailyQuota: () => 1500,
     },
     UrlFetchApp: { fetch() { throw new Error('UrlFetchApp is not available in this fake — stub it in the test'); } },
-    ScriptApp: { getProjectTriggers: () => [], newTrigger() { throw new Error('triggers are not simulated'); } },
+    ScriptApp: {
+      getProjectTriggers: () => state.triggers.map((fn) => ({ getHandlerFunction: () => fn })),
+      newTrigger: (fn) => { const b = { timeBased() { return b; }, everyMinutes() { return b; }, create() { state.triggers.push(fn); } }; return b; },
+    },
     ContentService: { createTextOutput: (t) => ({ t, setMimeType() { return this; } }), MimeType: { TEXT: 'TEXT', JSON: 'JSON' } },
     HtmlService: { createHtmlOutput: (h) => ({ h }) },
     Utilities: {
@@ -107,13 +113,25 @@ export function createFakeApps(options = {}) {
   };
   vm.createContext(sandbox);
 
-  // One flat global scope, like an Apps Script project: shared first, then the project's own files.
-  const files = (d) => readdirSync(d).filter((f) => f.endsWith('.gs')).sort().map((f) => `${d}/${f}`);
-  const projectFiles = [...files('shared'), ...files('admin')];
-  vm.runInContext(projectFiles.map((f) => readFileSync(f, 'utf8')).join('\n'), sandbox, { filename: 'admin-bundle.gs' });
+  // One flat global scope, like an Apps Script project — loaded in the order the files are
+  // PUSHED, because that is the order top-level code runs in: `clasp push` lists a project's
+  // files by path, case-insensitively, so admin/AutoCampaign.gs runs BEFORE shared/Config.gs
+  // (the synced copy lives at admin/shared/Config.gs). A top-level constant that reads
+  // another file's constant therefore fails on load in production even though it works if the
+  // shared files are loaded first, which is what an earlier version of this harness did.
+  const files = (d, prefix) => readdirSync(d).filter((f) => f.endsWith('.gs')).map((f) => ({ path: prefix + f, file: `${d}/${f}` }));
+  // gateway/Store.gs is a generated copy of admin/Store.gs; use the canonical one at the same path.
+  const project = options.project || 'admin';
+  const own = project === 'gateway'
+    ? [...files('gateway', '').filter((f) => f.path !== 'Store.gs'), { path: 'Store.gs', file: 'admin/Store.gs' }]
+    : files(project, '');
+  const projectFiles = [...own, ...files('shared', 'shared/')]
+    .sort((x, y) => x.path.toLowerCase().localeCompare(y.path.toLowerCase()));
+  api_loadOrder.push(...projectFiles.map((f) => f.path));
+  vm.runInContext(projectFiles.map((f) => readFileSync(f.file, 'utf8')).join('\n'), sandbox, { filename: 'admin-bundle.gs' });
 
   const api = {
-    sandbox, stats, tables, state,
+    sandbox, stats, tables, state, loadOrder: api_loadOrder,
     /** Call any global function of the loaded bundle with plain-JS arguments. */
     call(name, ...args) {
       sandbox.__args = args;

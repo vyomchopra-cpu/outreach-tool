@@ -282,10 +282,14 @@ function pendingCampaignsForSender(email, secret) {
   }).length > 0;
   if (!wantsReview) return { wantsReview: false, campaigns: [] };
 
+  // Shown while THIS sender has not decided — not while the campaign as a whole
+  // has "some" approval, which hid it from everyone else in a multi-sender pool.
   const campaigns = readRows_('Campaigns', function (c) {
     if (isClosedCampaignStatus_(c.status)) return false;
-    if (c.exec_approved_at) return false;
-    return String(c.sender_pool || '').split(',').indexOf(email) !== -1;
+    if (String(c.sender_pool || '').split(',').indexOf(email) === -1) return false;
+    const mine = approvalStateFromData_(c, approvalInputsFor_(c)).perSender
+      .filter(function (p) { return p.email === email; })[0];
+    return !!mine && mine.state === 'waiting';
   });
 
   return {
@@ -338,13 +342,14 @@ function decideCampaignAsSender(email, secret, campaignId, approve, note) {
     throw new Error('This campaign does not send under your name');
   }
   if (isClosedCampaignStatus_(c.status)) throw new Error('This campaign is ' + c.status + ' — there is nothing left to decide');
-  if (c.exec_approved_at) throw new Error('This campaign was already approved by ' + c.exec_approved_by);
+  const mine = approvalStateFromData_(c, approvalInputsFor_(c)).perSender
+    .filter(function (p) { return p.email === email; })[0];
+  if (mine && mine.state === 'approved') throw new Error('You have already approved this campaign');
 
   if (approve) {
-    updateRow_('Campaigns', campaignId, {
-      exec_approved_by: email, exec_approved_at: new Date(),
-    });
+    recordCampaignApproval_(campaignId, email, 'approved', email);
   } else {
+    recordCampaignApproval_(campaignId, email, 'rejected', email);
     // Refusal halts it outright rather than leaving it pending, so a "no"
     // cannot be quietly waited out until someone else approves.
     updateRow_('Campaigns', campaignId, { status: 'halted' });

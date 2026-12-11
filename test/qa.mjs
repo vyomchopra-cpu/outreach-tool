@@ -404,45 +404,59 @@ check('reply-to and unsubscribe addresses use the sender\'s own domain', () => {
   });
 });
 
-check('a blanket delegation actually permits launching', () => {
-  // Launch used to demand campaign.exec_approved_at unconditionally. Blanket
-  // delegators are deliberately never shown a per-campaign review queue, and
-  // a non-admin exec has no other way in — so every blanket campaign was
-  // permanently unlaunchable, with the readiness rail reporting "a named
-  // sender must approve" and no one able to.
-  const del = readFileSync('admin/Delegation.gs', 'utf8');
-  const fn = del.match(/function execApprovalStatus_[\s\S]*?\n\}/);
-  if (!fn) throw new Error('execApprovalStatus_ not found');
-  if (!/approval_mode === 'blanket'/.test(fn[0]))
-    throw new Error('blanket delegations are not treated as standing approval');
-  // Expiry is decided by the one shared senderState_, which must itself look
-  // at sends_expire_at.
-  if (!/senderState_\(/.test(fn[0]))
-    throw new Error('an expired window would still count as standing approval — it must not');
-  if (!/sends_expire_at/.test(readFileSync('shared/SenderState.gs', 'utf8')))
-    throw new Error('senderState_ does not look at sends_expire_at');
+check('approval is decided per sender: blanket, explicit, rejected, expired, and one approver never clears the rest', () => {
+  const ctx = vm.createContext({ GOVERNANCE: { agentStaleMinutes: 30 } });
+  vm.runInContext(readFileSync('shared/SenderState.gs', 'utf8') + '\n' + readFileSync('shared/Approval.gs', 'utf8'), ctx);
+  const now = new Date('2026-12-10T10:00:00Z');
+  const sender = (email, extra) => ({ email, status: 'active', sends_expire_at: '', last_heartbeat: now.toISOString(), ...extra });
+  const blanket = (email) => ({ delegator_email: email, status: 'approved', approval_mode: 'blanket' });
+  const perCampaign = (email) => ({ delegator_email: email, status: 'approved', approval_mode: 'per_campaign' });
+  const c = (pool, extra) => ({ id: 'c1', sender_pool: pool.join(','), ...extra });
+  const run = (campaign, data) => ctx.approvalStateFromData_(campaign, { senders: [], delegations: [], approvals: [], ...data }, now);
 
-  const sched = readFileSync('admin/Schedule.gs', 'utf8');
-  const gate = sched.match(/function assertLaunchGatesClear_[\s\S]*?\n\}/);
-  if (!gate) throw new Error('assertLaunchGatesClear_ not found');
-  if (!/execApprovalStatus_\(/.test(gate[0]))
-    throw new Error('the launch gate checks exec_approved_at directly instead of resolving blanket vs per-campaign approval');
+  // blanket approval permits launching with no further action
+  let r = run(c(['a@x.com']), { senders: [sender('a@x.com')], delegations: [blanket('a@x.com')] });
+  if (!r.ok || r.via !== 'blanket') throw new Error('a blanket sender should clear the gate: ' + JSON.stringify(r));
+  // ...but not once the window they granted has ended
+  r = run(c(['a@x.com']), { senders: [sender('a@x.com', { sends_expire_at: '2026-12-01T00:00:00Z' })], delegations: [blanket('a@x.com')] });
+  if (r.ok || r.perSender[0].state !== 'unavailable') throw new Error('an expired window still counted as approval: ' + JSON.stringify(r));
+  // a per-campaign sender must approve THIS campaign
+  r = run(c(['a@x.com']), { senders: [sender('a@x.com')], delegations: [perCampaign('a@x.com')] });
+  if (r.ok || r.perSender[0].state !== 'waiting') throw new Error('a per-campaign sender cleared the gate without approving: ' + JSON.stringify(r));
+  r = run(c(['a@x.com']), { senders: [sender('a@x.com')], delegations: [perCampaign('a@x.com')],
+    approvals: [{ campaign_id: 'c1', sender_email: 'a@x.com', decision: 'approved' }] });
+  if (!r.ok || r.via !== 'explicit') throw new Error('an explicit approval did not clear the gate: ' + JSON.stringify(r));
+  // approval of a DIFFERENT campaign counts for nothing here
+  r = run(c(['a@x.com']), { senders: [sender('a@x.com')], delegations: [perCampaign('a@x.com')],
+    approvals: [{ campaign_id: 'other', sender_email: 'a@x.com', decision: 'approved' }] });
+  if (r.ok) throw new Error('another campaign\'s approval was honoured');
+  // several senders: one approving must not clear the others
+  const two = { senders: [sender('a@x.com'), sender('b@x.com')], delegations: [perCampaign('a@x.com'), perCampaign('b@x.com')],
+    approvals: [{ campaign_id: 'c1', sender_email: 'a@x.com', decision: 'approved' }] };
+  r = run(c(['a@x.com', 'b@x.com']), two);
+  if (r.ok || r.pending.join() !== 'b@x.com') throw new Error('one of two approving cleared the gate: ' + JSON.stringify(r));
+  r = run(c(['a@x.com', 'b@x.com']), { ...two, approvals: [...two.approvals, { campaign_id: 'c1', sender_email: 'b@x.com', decision: 'approved' }] });
+  if (!r.ok) throw new Error('both approving should clear the gate: ' + JSON.stringify(r));
+  // a rejection wins over everything, even a standing blanket approval
+  r = run(c(['a@x.com']), { senders: [sender('a@x.com')], delegations: [blanket('a@x.com')],
+    approvals: [{ campaign_id: 'c1', sender_email: 'a@x.com', decision: 'rejected' }] });
+  if (r.ok || r.perSender[0].state !== 'rejected') throw new Error('a rejection was overridden: ' + JSON.stringify(r));
+  // campaigns approved before per-sender approvals existed still launch (single sender), and bind to the named approver otherwise
+  r = run(c(['a@x.com'], { exec_approved_by: 'a@x.com', exec_approved_at: '2026-12-01T00:00:00Z' }), { senders: [sender('a@x.com')] });
+  if (!r.ok || r.via !== 'legacy') throw new Error('an old single-sender approval stopped working: ' + JSON.stringify(r));
+  r = run(c(['a@x.com', 'b@x.com'], { exec_approved_by: 'a@x.com', exec_approved_at: '2026-12-01T00:00:00Z' }), { senders: [sender('a@x.com'), sender('b@x.com')] });
+  if (r.ok || r.pending.join() !== 'b@x.com') throw new Error('an old approval by one sender cleared a second sender: ' + JSON.stringify(r));
 });
-
-check('a per-campaign delegator must still approve each campaign explicitly', () => {
-  // The other half: blanket must not become a loophole that waves through
-  // someone who specifically asked to read every campaign first.
-  const src = readFileSync('gateway/AgentApi.gs', 'utf8');
-  const fn = src.match(/function pendingCampaignsForSender[\s\S]*?\n\}/);
-  if (!fn) throw new Error('pendingCampaignsForSender not found');
-  if (!/approval_mode === 'per_campaign'/.test(fn[0]))
-    throw new Error('the review queue is not restricted to delegators who asked for per-campaign review');
-  const del = readFileSync('admin/Delegation.gs', 'utf8');
-  const status = del.match(/function execApprovalStatus_[\s\S]*?\n\}/)[0];
-  if (/per_campaign/.test(status) && !/blanket/.test(status))
-    throw new Error('per_campaign senders are being treated as pre-approved');
+check('the sender decision path records per-sender rows and the review queue shows a campaign until THAT sender decides', () => {
+  const gw = readFileSync('gateway/AgentApi.gs', 'utf8');
+  const decide = gw.match(/function decideCampaignAsSender[\s\S]*?\n\}/)[0];
+  if (!/recordCampaignApproval_\(campaignId, email, 'approved'/.test(decide) || !/recordCampaignApproval_\(campaignId, email, 'rejected'/.test(decide))
+    throw new Error('decideCampaignAsSender does not record a per-sender decision');
+  if (/exec_approved_at:\s*new Date/.test(decide)) throw new Error('decideCampaignAsSender still stamps the whole campaign as approved');
+  const pending = gw.match(/function pendingCampaignsForSender[\s\S]*?\n\}/)[0];
+  if (!/approvalStateFromData_/.test(pending) || /c\.exec_approved_at\)\s*return false/.test(pending))
+    throw new Error('the review queue still hides a campaign once ANY sender approved it');
 });
-
 check('the admin console never resolves identity from the effective user', () => {
   // The console runs executeAs USER_DEPLOYING so that Sheet access happens as
   // the owner — which is what lets a colleague use it without being given raw
@@ -1052,9 +1066,9 @@ check('editing a draft clears the sender approval, and launch needs preflight_pa
   const gate = readFileSync('admin/Schedule.gs', 'utf8').match(/function assertLaunchGatesClear_[\s\S]*?\n\}/);
   if (!gate || !/CAMPAIGN_STATUS\.preflight_passed/.test(gate[0]))
     throw new Error('assertLaunchGatesClear_ does not require preflight_passed');
-  const seed = camp.match(/function markSeedPassed[\s\S]*?\n\}/);
+  const seed = camp.match(/function markSeedPassed_[\s\S]*?\n\}/);
   if (!seed || !/transitionCampaign_\(/.test(seed[0]))
-    throw new Error('markSeedPassed writes status directly instead of through transitionCampaign_');
+    throw new Error('markSeedPassed_ writes status directly instead of through transitionCampaign_');
 });
 check('a send that went out is never reported as failed, and reports are bound to their sender', () => {
   const sender = readFileSync('agent/Sender.gs', 'utf8');
@@ -1416,6 +1430,262 @@ check('verification: 1,500 addresses are checked in batches with one write per c
   if (removed.removed !== 150) throw new Error('removed ' + removed.removed);
   if (app.stats.writes > 3) throw new Error('removal wrote per person');
   if (app.rows('Recipients').filter((x) => x.status === 'failed').length !== 150) throw new Error('wrong recipients were removed');
+});
+check('saved lists: upload once, reuse on different campaigns and sender sets, with today\'s opt-outs applied each time', () => {
+  const app = seededCampaign_(['a@moveinsync.com', 'b@moveinsync.com']);
+  // The tabs do not exist on a Sheet that predates this feature: first use must create them.
+  app.tables.delete('Lists'); app.tables.delete('ListMembers');
+  const csv = 'Email,First Name,Company Name\nx1@example.com,X1,Co\nx2@example.com,X2,Co\nx2@example.com,Dup,Co\nbad,Bad,Co\nx3@example.com,X3,Co\n';
+  const made = app.call('createListFromCsv', 'India Q1', csv, 'q1.csv');
+  if (made.saved !== 3 || made.duplicates !== 1 || made.invalid !== 1) throw new Error('wrong save counts: ' + JSON.stringify(made));
+  let threw = false;
+  try { app.call('createListFromCsv', 'india q1', csv, 'again.csv'); } catch (e) { threw = /already a list/.test(e.message); }
+  if (!threw) throw new Error('two active lists share a name');
+  const lists = app.call('listSavedLists');
+  if (lists.length !== 1 || lists[0].memberCount !== 3) throw new Error('list not reported: ' + JSON.stringify(lists));
+
+  // Campaign c1 has TWO senders; the same list later goes out under ONE different sender.
+  const r1 = app.call('attachListToCampaign', made.id, 'c1');
+  if (r1.added !== 3) throw new Error('first attach added ' + r1.added);
+  const senders1 = new Set(app.rows('Recipients').map((x) => x.assigned_sender));
+  if (![...senders1].every((e) => ['a@moveinsync.com', 'b@moveinsync.com'].includes(e))) throw new Error('assigned a sender outside the pool');
+  const again = app.call('attachListToCampaign', made.id, 'c1');
+  if (again.added !== 0 || again.alreadyOnCampaign !== 3) throw new Error('re-attaching duplicated people: ' + JSON.stringify(again));
+
+  app.insert('Campaigns', [{ id: 'c2', name: 'Second', status: 'draft', subject: 's', body_source: 'b {{unsubscribe}}',
+    sender_pool: 'b@moveinsync.com', tz_mode: 'sender', created_by: 'a@moveinsync.com', created_at: new Date() }]);
+  app.insert('Suppression', [{ email: 'x3@example.com', reason: 'unsubscribe', source: 'test', added_at: new Date() }]);
+  // someone from the list was emailed by campaign c1 already
+  app.call('updateRow_', 'Recipients', app.rows('Recipients').find((x) => x.email === 'x1@example.com').id, { status: 'sent' });
+  const r2 = app.call('attachListToCampaign', made.id, 'c2');
+  if (r2.added !== 2 || r2.suppressed !== 1) throw new Error('opt-out not applied at attach time: ' + JSON.stringify(r2));
+  if (r2.previouslyEmailed !== 1) throw new Error('earlier contact not reported: ' + JSON.stringify(r2));
+  const c2 = app.rows('Recipients').filter((x) => x.campaign_id === 'c2');
+  if (c2.some((x) => x.assigned_sender !== 'b@moveinsync.com')) throw new Error('second campaign did not use ITS sender pool');
+
+  // A launched campaign cannot take new people; an archived list disappears.
+  app.call('updateRow_', 'Campaigns', 'c2', { status: 'running' });
+  let blocked = false;
+  try { app.call('attachListToCampaign', made.id, 'c2'); } catch (e) { blocked = /already launched/.test(e.message); }
+  if (!blocked) throw new Error('a launched campaign accepted a list');
+  app.call('archiveList', made.id);
+  if (app.call('listSavedLists').length !== 0) throw new Error('archived list still shown');
+});
+check('the console brings the Sheet up to date once per release, and not again', () => {
+  const app = createFakeApps();
+  app.bootstrap();
+  app.tables.delete('Lists');
+  app.tables.get('Campaigns')[0].length = 17; // an old header row, before track_opens/request_ref
+  if (app.call('migrateSchemaIfNeeded_') !== true) throw new Error('first call should migrate');
+  if (!app.tables.has('Lists')) throw new Error('missing tab was not created');
+  if (!app.tables.get('Campaigns')[0].includes('request_ref')) throw new Error('missing header columns were not added');
+  app.resetStats();
+  if (app.call('migrateSchemaIfNeeded_') !== false) throw new Error('second call re-ran the migration');
+  if (app.stats.writes > 0) throw new Error('the no-op path wrote to the Sheet');
+});
+check('every project loads without a top-level error, in the order Apps Script runs its files', () => {
+  // Top-level code runs per file in path order, and shared/ sorts AFTER most project files.
+  // A top-level constant that reads another file's constant crashes on load in production
+  // (the whole project, not one function) while passing any test that loads shared/ first.
+  ['admin', 'gateway', 'agent'].forEach((project) => {
+    try { createFakeApps({ project }); }
+    catch (e) { throw new Error(project + ' fails to load: ' + e.message); }
+  });
+});
+// ───── the automatic flow, driven through its whole life against the fake Sheet ─────
+const AUTO_BODY = '<p>Hi {{firstName}},</p><p>A short note.</p><p>Not relevant? Write to {{unsubscribe}}.</p>';
+function autoWorld_(opts = {}) {
+  const senders = opts.senders || ['vyom.chopra@moveinsync.com'];
+  const app = createFakeApps({ user: opts.user || senders[0] });
+  app.bootstrap();
+  senders.forEach((email, i) => {
+    app.insert('Senders', [{ email, display_name: 'S' + i, status: 'active', ramp_start_date: new Date(Date.now() - 30 * 864e5),
+      timezone: 'Asia/Kolkata', last_heartbeat: new Date(), sends_expire_at: '', capabilities: { signals: false } }]);
+    if (opts.mode !== 'none') {
+      app.insert('Delegations', [{ id: 'dg' + i, requested_by: senders[0], delegator_email: email, status: 'approved',
+        approval_mode: opts.mode || 'blanket', days_requested: 14, days_approved: 14 }]);
+    }
+  });
+  const emails = typeof opts.emails === 'function' ? opts.emails(app, senders)
+    : Array.from({ length: opts.people || 12 }, (_, i) => `p${i}@example.com`);
+  const csv = 'Email,First Name\n' + emails.map((e, i) => `${e},P${i}`).join('\n');
+  const list = app.call('createListFromCsv', 'L1', csv, 'l.csv');
+  const start = (extra) => app.call('startAutoCampaign', { name: 'Auto test', subject: 'Quick note, {{firstName}}', preheader: 'A short thought',
+    bodySource: AUTO_BODY, senderPool: senders, listId: list.id, tzMode: 'sender', ...extra });
+  const camp = () => app.rows('Campaigns')[0];
+  const advance = (inMinutes = 0, killed = false) => app.call('advanceCampaign_', camp(), new Date(Date.now() + inMinutes * 60000), killed);
+  const markSent = (rows, atOffsetMin = 0) => rows.forEach((q) => app.call('updateRow_', 'Queue', q.id,
+    { status: 'sent', sent_at: new Date(Date.now() + atOffsetMin * 60000) }));
+  const seeds = () => app.rows('Queue').filter((q) => String(q.recipient_id).startsWith('seed:'));
+  const prospects = () => app.rows('Queue').filter((q) => !String(q.recipient_id).startsWith('seed:') && !String(q.recipient_id).startsWith('test:'));
+  return { app, senders, list, start, camp, advance, markSent, seeds, prospects };
+}
+
+check('automatic flow: approval -> test emails -> first sends -> soak -> release -> completed, inside India hours', () => {
+  const w = autoWorld_();
+  const r = w.start();
+  if (!r.started || r.added !== 12) throw new Error('did not start: ' + JSON.stringify(r));
+  if (w.camp().status !== 'awaiting_approval' || w.camp().auto_started_by !== w.senders[0]) throw new Error('not handed to the advancer: ' + JSON.stringify(w.camp()));
+  if (!w.app.state.triggers.includes('advanceCampaigns_')) throw new Error('the background trigger was not installed');
+  if (!r.estimate || r.estimate.businessDays < 1) throw new Error('no estimate returned');
+
+  // blanket sender -> approved at once -> test emails go out from the sender
+  if (!/seeding started/.test(w.advance())) throw new Error('did not move to seeding');
+  if (w.camp().status !== 'seeding' || w.seeds().length !== w.app.eval('SEED_MAILBOXES.length')) throw new Error('wrong seed rows: ' + w.seeds().length);
+  if (!/waiting for test emails/.test(w.advance())) throw new Error('should wait while the test emails are pending');
+  w.markSent(w.seeds());
+  if (!/canary launched/.test(w.advance())) throw new Error('did not launch the first sends after the tests passed');
+  if (w.camp().status !== 'canary_wait' || w.prospects().length !== 5) throw new Error('canary wrong: ' + w.camp().status + ' / ' + w.prospects().length);
+
+  if (!/waiting for first sends/.test(w.advance())) throw new Error('should wait for the first sends');
+  w.markSent(w.prospects());
+  if (!/soaking/.test(w.advance(10))) throw new Error('should soak after the first sends');
+  // soak over, but no bounce detection AND the list is not verified -> it must NOT release blind
+  if (!/held/.test(w.advance(70))) throw new Error('released without any way to know the first sends were healthy');
+  if (!/Needs a person/.test(w.camp().auto_note) || w.camp().status !== 'canary_wait') throw new Error('should say a person is needed: ' + w.camp().auto_note);
+  // ...once the list is verified safe, it releases by itself
+  const patches = {}; w.app.rows('Recipients').forEach((x) => { patches[x.id] = { verify_status: 'safe' }; });
+  w.app.call('withLock_', () => w.app.call('updateRows_', 'Recipients', patches));
+  if (!/released/.test(w.advance(70))) throw new Error('did not release a verified list');
+  if (w.camp().status !== 'running' || w.prospects().length !== 12) throw new Error('release wrong: ' + w.camp().status + ' / ' + w.prospects().length);
+  w.markSent(w.prospects());
+  if (!/completed/.test(w.advance(80))) throw new Error('did not complete');
+  if (w.camp().status !== 'completed') throw new Error('status ' + w.camp().status);
+});
+check('automatic flow: it waits for every sender, never releases after a failure, and respects the kill switch', () => {
+  // a sender who reviews each campaign: nothing moves until THEY approve
+  const w = autoWorld_({ mode: 'per_campaign' });
+  const r = w.start();
+  if (!r.approvals.some((a) => /self-approved|your Send is your approval/.test(a.action))) throw new Error('operator-as-sender should be approved by their own Send: ' + JSON.stringify(r.approvals));
+  const w2 = autoWorld_({ senders: ['a@moveinsync.com', 'b@moveinsync.com'], mode: 'per_campaign', user: 'vyom.chopra@moveinsync.com' });
+  const r2 = w2.start();
+  if (r2.approvals.filter((a) => a.action === 'asked to review').length !== 2) throw new Error('both reviewers should be asked: ' + JSON.stringify(r2.approvals));
+  if (w2.app.stats.mail.length !== 2) throw new Error('expected 2 review emails, sent ' + w2.app.stats.mail.length);
+  if (!/waiting for approval/.test(w2.advance())) throw new Error('moved on without approval');
+  w2.app.call('recordCampaignApproval_', w2.camp().id, 'a@moveinsync.com', 'approved', 'a@moveinsync.com');
+  if (!/waiting for approval/.test(w2.advance())) throw new Error('ONE of two approving moved the campaign on');
+  w2.app.call('recordCampaignApproval_', w2.camp().id, 'b@moveinsync.com', 'approved', 'b@moveinsync.com');
+  if (!/seeding started/.test(w2.advance())) throw new Error('both approved but it did not start');
+  // each sender is proven by its own test emails
+  if (new Set(w2.seeds().map((q) => q.sender_email)).size !== 2) throw new Error('test emails were not sent from every sender');
+
+  // kill switch: nothing advances, nothing is written
+  const k = autoWorld_();
+  k.start();
+  k.app.insert('Control', [{ key: 'kill_switch', value: 'on', updated_at: new Date(), updated_by: 't' }]);
+  if (!/held \(kill switch\)/.test(k.advance(0, true))) throw new Error('advanced with the kill switch on');
+  if (k.camp().status !== 'awaiting_approval') throw new Error('status changed under the kill switch');
+
+  // a failed test email stops the campaign instead of carrying on
+  const f = autoWorld_(); f.start(); f.advance();
+  f.app.call('updateRow_', 'Queue', f.seeds()[0].id, { status: 'failed', error: 'boom' });
+  if (!/seed failed/.test(f.advance())) throw new Error('did not stop on a failed test email');
+  if (f.camp().status !== 'paused' || !/boom/.test(f.camp().auto_note)) throw new Error('should pause and say why: ' + f.camp().status + ' ' + f.camp().auto_note);
+  // a failed first send stops it too
+  const c = autoWorld_(); c.start(); c.advance(); c.markSent(c.seeds()); c.advance();
+  c.app.call('updateRow_', 'Queue', c.prospects()[0].id, { status: 'failed', error: 'rejected' });
+  if (!/canary failed/.test(c.advance()) || c.camp().status !== 'paused') throw new Error('a failed first send did not stop the campaign');
+});
+check('automatic flow: bad content starts nothing, a new sender is invited once, and the first sends cover every sender', () => {
+  // preflight failure (no unsubscribe line) -> no approvals requested, no mail, no state change
+  const w = autoWorld_({ mode: 'none', senders: ['vyom.chopra@moveinsync.com'] });
+  const bad = w.start({ bodySource: '<p>Hi {{firstName}}</p>' });
+  if (bad.started || !bad.problems.some((p) => p.check === 'unsubscribe_present')) throw new Error('bad content was accepted: ' + JSON.stringify(bad));
+  if (w.camp().status !== 'draft' || w.app.stats.mail.length !== 0) throw new Error('a failed preflight still changed state or sent mail');
+
+  // a sender who has never onboarded is invited; asking again re-uses the waiting request
+  const n = autoWorld_({ senders: ['vyom.chopra@moveinsync.com'] });
+  n.app.insert('Lists', []); // no-op
+  const r = n.app.call('startAutoCampaign', { name: 'N', subject: 'Hi {{firstName}}', preheader: 'p', bodySource: AUTO_BODY,
+    senderPool: ['vyom.chopra@moveinsync.com', 'new.sender@moveinsync.com'], listId: n.list.id, tzMode: 'sender' });
+  const inv = r.approvals.find((a) => a.email === 'new.sender@moveinsync.com');
+  if (inv.action !== 'invited') throw new Error('the new sender was not invited: ' + JSON.stringify(r.approvals));
+  const r2 = n.app.call('startAutoCampaign', { name: 'N2', subject: 'Hi {{firstName}}', preheader: 'p', bodySource: AUTO_BODY,
+    senderPool: ['vyom.chopra@moveinsync.com', 'new.sender@moveinsync.com'], listId: n.list.id, tzMode: 'sender' });
+  if (r2.approvals.find((a) => a.email === 'new.sender@moveinsync.com').action !== 'invite already waiting') throw new Error('a second ask replaced the first');
+  if (n.app.rows('Delegations').filter((d) => d.delegator_email === 'new.sender@moveinsync.com' && d.status === 'pending').length !== 1)
+    throw new Error('more than one live request for the same person');
+
+  // the first sends include someone from every sender, not just whoever is first in the file
+  // Deterministic worst case: the first SIX people in the file all belong to the first sender, so
+  // "the first five by import order" would never touch the other two senders.
+  const m = autoWorld_({ senders: ['a@moveinsync.com', 'b@moveinsync.com', 'c@moveinsync.com'], user: 'vyom.chopra@moveinsync.com',
+    emails: (app, pool) => {
+      const by = { 'a@moveinsync.com': [], 'b@moveinsync.com': [], 'c@moveinsync.com': [] };
+      for (let i = 0; Object.values(by).some((v) => v.length < 8); i++) {
+        const e = `w${i}@example.com`; const who = app.call('stickySenderForEmail_', e, pool);
+        if (by[who].length < 8) by[who].push(e);
+      }
+      return [...by['a@moveinsync.com'], ...by['b@moveinsync.com'], ...by['c@moveinsync.com']];
+    } });
+  if (m.app.rows('Recipients').length) throw new Error('setup: recipients should not exist before the campaign starts');
+  m.start(); m.advance(); m.markSent(m.seeds()); m.advance();
+  const first = new Set(m.prospects().map((q) => q.sender_email));
+  if (first.size !== 3) throw new Error('first sends did not cover all three senders: ' + [...first].join());
+});
+check('the estimate matches what the scheduler does: 1,500 people over 4 fresh-ramped senders', () => {
+  const w = autoWorld_({ senders: ['a@moveinsync.com', 'b@moveinsync.com', 'c@moveinsync.com', 'd@moveinsync.com'], people: 400, user: 'vyom.chopra@moveinsync.com' });
+  const est = w.app.call('estimateForSelection', w.list.id, w.senders);
+  if (est.people !== 400 || est.perSender.length !== 4) throw new Error('bad estimate: ' + JSON.stringify(est));
+  // 400 / 4 = ~100 each at 20/day (ramped 30 days ago) = about 5 business days
+  if (est.businessDays < 4 || est.businessDays > 8) throw new Error('estimate of ' + est.businessDays + ' business days is off for ~100 people per sender at 20/day');
+  w.start();
+  w.advance(); w.markSent(w.seeds()); w.advance(); w.markSent(w.prospects());
+  w.app.call('updateRow_', 'Campaigns', w.camp().id, { status: 'canary_wait' });
+  const verified = {}; w.app.rows('Recipients').forEach((x) => { verified[x.id] = { verify_status: 'safe' }; });
+  w.app.call('withLock_', () => w.app.call('updateRows_', 'Recipients', verified));
+  w.advance(70);
+  const days = new Set(w.prospects().map((q) => q.due_at_utc.slice(0, 10)));
+  if (Math.abs(days.size - est.businessDays) > 1) throw new Error('scheduled over ' + days.size + ' days but estimated ' + est.businessDays);
+});
+check('the admin manifest declares a permission for every Apps Script service the console uses', () => {
+  // Once oauthScopes is set explicitly, Apps Script grants ONLY those: a service whose scope is missing fails at the
+  // first call with "you do not have permission". Health monitoring called ScriptApp for months without
+  // script.scriptapp declared, so it could never have installed — nothing noticed, because nothing checked.
+  const scopes = JSON.parse(readFileSync('admin/appsscript.json', 'utf8')).oauthScopes || [];
+  const src = readdirSync('admin').filter(f => f.endsWith('.gs'))
+    .map(f => stripComments_(readFileSync(`admin/${f}`, 'utf8'))).join('\n');
+  const need = [
+    [/\bSpreadsheetApp\./, 'https://www.googleapis.com/auth/spreadsheets'],
+    [/\bUrlFetchApp\./, 'https://www.googleapis.com/auth/script.external_request'],
+    [/\bMailApp\./, 'https://www.googleapis.com/auth/script.send_mail'],
+    [/\bScriptApp\./, 'https://www.googleapis.com/auth/script.scriptapp'],
+    [/\bSession\.getActiveUser/, 'https://www.googleapis.com/auth/userinfo.email'],
+  ];
+  const missing = need.filter(([re, scope]) => re.test(src) && !scopes.includes(scope)).map(([, scope]) => scope);
+  if (missing.length) throw new Error('code uses services whose scope is not declared: ' + missing.join(', '));
+});
+check('gateway (run for real): each sender sees a campaign until THEY decide, and one sender approving does not clear the other', () => {
+  const gw = createFakeApps({ project: 'gateway' });
+  gw.bootstrap();
+  const SECRET = 's3cret';
+  const hash = gw.call('sha256Hex_', SECRET);
+  ['a@moveinsync.com', 'b@moveinsync.com'].forEach((email) => {
+    gw.insert('Senders', [{ email, display_name: email, status: 'active', secret_hash: hash, timezone: 'Asia/Kolkata',
+      last_heartbeat: new Date(), sends_expire_at: '', ramp_start_date: new Date(Date.now() - 30 * 864e5) }]);
+    gw.insert('Delegations', [{ id: 'd-' + email, requested_by: 'op@moveinsync.com', delegator_email: email, status: 'approved', approval_mode: 'per_campaign' }]);
+  });
+  gw.insert('Campaigns', [{ id: 'c1', name: 'T', status: 'awaiting_approval', subject: 'Hi {{firstName}}', preheader: 'x',
+    body_source: '<p>Hi {{firstName}}</p><p>{{unsubscribe}}</p>', sender_pool: 'a@moveinsync.com,b@moveinsync.com',
+    created_by: 'op@moveinsync.com', auto_mode: '1' }]);
+
+  const pendingFor = (email) => gw.call('pendingCampaignsForSender', email, SECRET).campaigns.map((c) => c.id);
+  if (pendingFor('a@moveinsync.com').join() !== 'c1' || pendingFor('b@moveinsync.com').join() !== 'c1') throw new Error('both senders should be asked to review it');
+  gw.call('decideCampaignAsSender', 'a@moveinsync.com', SECRET, 'c1', true, '');
+  if (pendingFor('a@moveinsync.com').length !== 0) throw new Error('it should leave A\'s queue once A has decided');
+  if (pendingFor('b@moveinsync.com').join() !== 'c1') throw new Error('A approving hid the campaign from B — the original bug');
+  let again = false;
+  try { gw.call('decideCampaignAsSender', 'a@moveinsync.com', SECRET, 'c1', true, ''); } catch (e) { again = /already approved/.test(e.message); }
+  if (!again) throw new Error('a sender could approve twice');
+  // a wrong secret is refused before anything is read or written
+  let denied = false;
+  try { gw.call('pendingCampaignsForSender', 'a@moveinsync.com', 'wrong'); } catch (e) { denied = /Bad secret/.test(e.message); }
+  if (!denied) throw new Error('bad secret accepted');
+  // B rejecting halts the whole campaign — a "no" cannot be waited out
+  gw.call('decideCampaignAsSender', 'b@moveinsync.com', SECRET, 'c1', false, 'not for me');
+  if (gw.rows('Campaigns')[0].status !== 'halted') throw new Error('a rejection did not halt the campaign');
+  const dec = gw.rows('CampaignApprovals').map((r) => r.sender_email + ':' + r.decision).join();
+  if (dec !== 'a@moveinsync.com:approved,b@moveinsync.com:rejected') throw new Error('decisions not recorded per sender: ' + dec);
 });
 check('every function in gateway/AgentApi.gs is sender-gated by requireSender_(), except the pre-registration paths', () => {
   // Two kinds of deliberate exception, both for the same structural reason:

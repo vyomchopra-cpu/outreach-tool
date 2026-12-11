@@ -192,7 +192,10 @@ function listCampaigns() {
  */
 function previewCampaign(campaignId, sampleOverrides) {
   requireAdmin_();
-  const campaign = getCampaign(campaignId);
+  return previewCampaign_(getCampaign(campaignId), sampleOverrides);
+}
+/** Same preview from an already-loaded campaign, with no sign-in needed (the background flow renders previews too). */
+function previewCampaign_(campaign, sampleOverrides) {
   const sample = Object.assign({
     first_name: 'Sam',
     last_name: 'Prospect',
@@ -232,35 +235,41 @@ function previewCampaign(campaignId, sampleOverrides) {
  */
 function enqueueSeedSend(campaignId) {
   const admin = requireAdmin_();
-  const campaign = getCampaign(campaignId);
+  enqueueSeedSend_(campaignId, admin, false);
+}
+/**
+ * Queues the test emails. allSenders=false is the manual flow (the first sender only,
+ * as always); true sends from EVERY sender in the pool, which the automatic flow needs:
+ * each person's own account has to be proven to work, not just the first one's.
+ * Returns the run tag that identifies this batch of test rows.
+ */
+function enqueueSeedSend_(campaignId, actor, allSenders) {
+  const campaign = getCampaign_noAuth_(campaignId);
   const senderPool = (campaign.sender_pool || '').split(',').filter(Boolean);
   if (senderPool.length === 0) throw new Error('Campaign has no sender assigned yet');
   if (SEED_MAILBOXES.length === 0) throw new Error('SEED_MAILBOXES is empty — configure the seed matrix first');
-
-  const preview = previewCampaign(campaignId, {});
+  const preview = previewCampaign_(campaign, {});
   if (!preview.ok) throw new Error('Cannot seed-send: ' + preview.error);
-
   // Re-seeding after a body edit is the normal workflow, so the row id has to
   // be unique per run: a stable id would collide on the second seed, and
   // findRow_('Queue', id) then throws "Duplicate primary key" when the agent
   // reports the send — breaking reporting for every subsequent seed.
   const runTag = Utilities.getUuid().split('-')[0];
-  SEED_MAILBOXES.forEach(function (seedEmail, i) {
-    appendRow_('Queue', {
-      id: campaignId + '-seed-' + runTag + '-' + i,
-      campaign_id: campaignId,
-      recipient_id: SEED_PREFIX + seedEmail,
-      sender_email: senderPool[0],
-      due_at_utc: new Date(),
-      status: 'pending',
-      attempts: 0,
-      idempotency_key: campaignId + '-seed-' + runTag + '-' + i,
-      sent_message_id: '',
-      sent_at: '',
-      error: '',
+  const senders = allSenders ? senderPool : [senderPool[0]];
+  const rows = [];
+  senders.forEach(function (sender, si) {
+    SEED_MAILBOXES.forEach(function (seedEmail, i) {
+      const id = campaignId + '-seed-' + runTag + '-' + si + '-' + i;
+      rows.push({
+        id: id, campaign_id: campaignId, recipient_id: SEED_PREFIX + seedEmail, sender_email: sender,
+        due_at_utc: new Date(), status: 'pending', attempts: 0, idempotency_key: id,
+        sent_message_id: '', sent_at: '', error: '',
+      });
     });
   });
-  logEvent_(admin, 'admin_action', { campaignId: campaignId, detail: { action: 'enqueue_seed_send', count: SEED_MAILBOXES.length } });
+  appendRows_('Queue', rows);
+  logEvent_(actor, 'admin_action', { campaignId: campaignId, detail: { action: 'enqueue_seed_send', count: rows.length, runTag: runTag } });
+  return runTag;
 }
 
 /**
@@ -270,9 +279,11 @@ function enqueueSeedSend(campaignId) {
  */
 function markSeedPassed(campaignId) {
   const admin = requireAdmin_();
+  markSeedPassed_(campaignId, admin, [CAMPAIGN_STATUS.draft, CAMPAIGN_STATUS.preflight_passed]);
+}
+function markSeedPassed_(campaignId, actor, allowedFrom) {
   // Only a campaign still being prepared can "pass the seed". Unguarded, this
   // dragged a running, paused or halted campaign back to preflight_passed.
-  transitionCampaign_(campaignId, [CAMPAIGN_STATUS.draft, CAMPAIGN_STATUS.preflight_passed],
-    CAMPAIGN_STATUS.preflight_passed, { seed_passed_at: new Date() });
-  logEvent_(admin, 'admin_action', { campaignId: campaignId, detail: { action: 'mark_seed_passed' } });
+  transitionCampaign_(campaignId, allowedFrom, CAMPAIGN_STATUS.preflight_passed, { seed_passed_at: new Date() });
+  logEvent_(actor, 'admin_action', { campaignId: campaignId, detail: { action: 'mark_seed_passed' } });
 }

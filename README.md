@@ -3,7 +3,7 @@
 Schedule and send marketing outreach **from senior leaders' own Gmail accounts**, run by
 2–3 admins, without the tool or the admins ever gaining read access to those inboxes.
 
-Status: **v0.1.0 — spec + scaffold. Not yet implemented.**
+Status: **built and in pilot** — see `CHANGELOG.md` for the current version, `docs/AUTO_FLOW.md` for the Send flow, and `docs/HANDOFF.md` for the deployments.
 Design by Opus, implementation by Sonnet. Read `docs/BUILD_ORDER.md` first.
 
 ---
