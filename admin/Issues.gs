@@ -153,10 +153,12 @@ function desiredIssues_(now) {
     if (!senderState_(s, now).canSend) return;
     const signals = s.capabilities && s.capabilities.signals === true;
     if (signals) return;
-    const sentRecently = readRows_('Queue', function (q) {
+    const sentWeek = readRows_('Queue', function (q) {
       return q.sender_email === s.email && q.status === 'sent' && isProspectQueueRow_(q) && q.sent_at && (nowMs - new Date(q.sent_at)) < 7 * 864e5;
-    }).length;
-    if (!sentRecently) return;
+    });
+    if (!sentWeek.length) return;
+    // Size = who could plausibly have replied STOP and not been seen: those emailed in the last 3 days.
+    const sentRecently = Math.max(1, sentWeek.filter(function (q) { return (nowMs - new Date(q.sent_at)) < 3 * 864e5; }).length);
     const checked = findRow_('Control', 'optout_checked:' + s.email);
     const hours = checked ? hoursBetween_(checked.value, now) : null;
     if (hours !== null && hours < ISSUE_OPTOUT_CHECK_HOURS) return;

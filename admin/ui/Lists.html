@@ -1,0 +1,125 @@
+<div class="view-head">
+  <h1 class="view-title">People you can email</h1>
+  <div class="view-sub" id="lsSub">Loading…</div>
+</div>
+
+<div class="surface sky">
+  <strong>Add a list</strong>
+  <div class="hint" style="margin:4px 0 10px">Drop a CSV or Excel file with an email column. Bad addresses, repeats and anyone who opted out are sorted out for you.</div>
+  <div class="dropzone" id="lsDrop">Drop a file here, or click to choose<br><span class="hint">CSV or .xlsx · up to 2,000 people</span></div>
+  <div id="lsUpMsg" class="msg"></div>
+</div>
+
+<div class="sec-title">Your lists</div>
+<div id="lsTable"></div>
+<div id="lsDetail"></div>
+
+<div class="sec-title">Asked not to be emailed</div>
+<div class="surface" style="background:var(--panel);border:1px solid var(--line);margin-top:6px">
+  <div class="hint" style="margin-bottom:8px">Paste addresses of anyone who replied "stop" or asked to be removed. They are never emailed again, by any campaign, from any sender.</div>
+  <textarea id="lsOptouts" placeholder="one address per line, or separated by commas" style="min-height:70px"></textarea>
+  <div style="margin-top:8px"><button class="tiny" id="lsOptoutGo">Never email these people</button><span id="lsOptoutMsg" class="msg" style="margin-left:10px"></span></div>
+</div>
+
+<script>
+  window.addEventListener('DOMContentLoaded', function () {
+    let lists = [];
+    let openId = '';
+
+    function api(fn) {
+      const args = Array.prototype.slice.call(arguments, 1);
+      return new Promise(function (resolve, reject) {
+        const run = google.script.run.withSuccessHandler(function (r) { hideBar(); resolve(r); })
+          .withFailureHandler(function (e) { hideBar(); reject(new Error(clean(e.message))); });
+        run[fn].apply(run, args);
+      });
+    }
+
+    function load() {
+      return api('listSavedLists').then(function (r) { lists = r || []; draw(); })
+        .catch(function (e) { $('lsSub').textContent = 'Could not load: ' + e.message; });
+    }
+    function draw() {
+      $('lsSub').textContent = lists.length ? ui.plural(lists.length, 'list') + ' · ' + ui.num(lists.reduce(function (n, l) { return n + l.memberCount; }, 0)) + ' people in all' : 'No lists yet';
+      $('lsTable').innerHTML = lists.length
+        ? '<table class="slim"><tr><th>List</th><th>People</th><th>Addresses checked</th><th></th></tr>' + lists.map(function (l) {
+          const checked = l.verifiedPct === 100 ? ui.chip('good', 'all checked') : (l.verifiedPct === 0 ? ui.chip('warn', 'not checked') : ui.chip('warn', l.verifiedPct + '% checked'));
+          return '<tr class="click" data-act="lsOpen" data-id="' + esc(l.id) + '"><td><strong>' + esc(l.name) + '</strong><div class="hint">' + esc(l.sourceFile || '') + '</div></td>'
+            + '<td>' + ui.num(l.memberCount) + '</td><td>' + checked + '</td><td style="text-align:right"><button class="secondary tiny" data-act="lsOpen" data-id="' + esc(l.id) + '">Details</button></td></tr>';
+        }).join('') + '</table>'
+        : '<div class="empty">Nothing here yet — drop a file above to add your first list.</div>';
+      if (openId) showDetail(openId);
+    }
+
+    function line(tone, t) { return '<div class="checkline ' + tone + '"><span class="ico">' + (tone === 'ok' ? '✓' : tone === 'warn' ? '!' : '×') + '</span><span>' + t + '</span></div>'; }
+    function showDetail(id) {
+      openId = id; const l = lists.filter(function (x) { return x.id === id; })[0];
+      if (!l) { openId = ''; $('lsDetail').innerHTML = ''; return; }
+      $('lsDetail').innerHTML = '<div class="empty">Reading ' + esc(l.name) + '…</div>';
+      api('listSummary', id).then(function (s) {
+        let h = line(s.sendable > 0 ? 'ok' : 'block', '<strong>' + ui.num(s.sendable) + ' of ' + ui.num(s.total) + '</strong> can be emailed');
+        if (s.suppressed) h += line('ok', ui.plural(s.suppressed, 'person') + ' asked not to be emailed — left out');
+        if (s.risky) h += line('ok', s.risky + ' addresses look risky (invalid or throwaway) — left out');
+        if (s.previouslyEmailed) h += line('warn', s.previouslyEmailed + ' were emailed by an earlier campaign');
+        let action = '';
+        if (s.verificationOn && s.unverified > 0) {
+          h += line('block', s.unverified + ' addresses haven\'t been checked yet. A campaign can\'t start on this list until they are.');
+          action = '<button id="lsVerify" class="tiny">Check addresses</button><span id="lsVerifyMsg" class="msg" style="margin-left:10px"></span> ';
+        } else if (!s.verificationOn) {
+          h += line('warn', 'Addresses can\'t be checked yet — no checking service is switched on, so some may bounce. An admin adds the key under Admin → Settings.');
+        } else {
+          h += line('ok', 'All addresses were checked');
+        }
+        $('lsDetail').innerHTML = '<div class="surface" style="background:var(--panel);border:1px solid var(--line)"><strong>' + esc(s.name) + '</strong><div style="margin-top:8px">' + h + '</div>'
+          + '<div style="margin-top:10px">' + action + '<button class="secondary tiny" data-act="lsUse" data-id="' + esc(id) + '">Use in a campaign</button> '
+          + '<button class="secondary tiny" data-act="lsArchive" data-id="' + esc(id) + '">Remove this list</button></div></div>';
+        const v = $('lsVerify'); if (v) v.onclick = function () { verify(v, id); };
+      }).catch(function (e) { $('lsDetail').innerHTML = '<div class="msg bad">' + esc(e.message) + '</div>'; });
+    }
+    function verify(btn, id) {
+      btn.disabled = true; let done = 0;
+      (function step() {
+        api('verifyListWithReoon', id).then(function (r) {
+          done += r.checked;
+          $('lsVerifyMsg').textContent = 'Checked ' + ui.num(done) + (r.remaining ? ' — ' + ui.num(r.remaining) + ' to go…' : '');
+          if (r.remaining > 0 && r.checked > 0) return step();
+          load();
+        }).catch(function (e) { btn.disabled = false; $('lsVerifyMsg').className = 'msg bad'; $('lsVerifyMsg').textContent = e.message; });
+      })();
+    }
+
+    ROW_ACTIONS.lsOpen = function (d) { showDetail(d.id); };
+    ROW_ACTIONS.lsUse = function () { window.showView('new'); };
+    ROW_ACTIONS.lsArchive = function (d) {
+      const l = lists.filter(function (x) { return x.id === d.id; })[0];
+      if (!l || !confirm('Remove "' + l.name + '" from your lists? Campaigns already sent are not affected.')) return;
+      api('archiveList', d.id).then(function () { openId = ''; $('lsDetail').innerHTML = ''; ui.toast('List removed'); load(); }).catch(function (e) { ui.toast(e.message); });
+    };
+
+    ui.dropzone($('lsDrop'), '.csv,.xlsx,.txt,text/csv', function (file) {
+      const m = $('lsUpMsg'); m.className = 'msg'; m.textContent = 'Reading ' + file.name + '…';
+      ui.readFile(file).then(function (f) {
+        const name = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() + ' — ' + new Date().toISOString().slice(0, 10);
+        m.textContent = 'Importing…';
+        return api('createListFromFile', name, f.name, f.kind, f.content);
+      }).then(function (r) {
+        const skipped = (r.invalid || 0) + (r.duplicates || 0);
+        m.className = 'msg good';
+        m.textContent = 'Added ' + ui.num(r.saved) + ' of ' + ui.num(r.total) + ' people' + (skipped ? ' — left out ' + (r.invalid || 0) + ' bad addresses and ' + (r.duplicates || 0) + ' repeats' : '') + '.';
+        openId = r.id; return load();
+      }).catch(function (e) { m.className = 'msg bad'; m.textContent = e.message; });
+    });
+
+    $('lsOptoutGo').onclick = function () {
+      const t = $('lsOptouts').value.trim(); const m = $('lsOptoutMsg');
+      if (!t) { m.className = 'msg bad'; m.textContent = 'Paste at least one address.'; return; }
+      api('manuallySuppressBulk', t, 'Added from the Lists screen').then(function (r) {
+        m.className = 'msg good'; m.textContent = ui.plural(r.suppressed, 'address', 'addresses') + ' added' + (r.invalid.length ? ' — couldn\'t read: ' + r.invalid.join(', ') : '') + '.';
+        $('lsOptouts').value = '';
+      }).catch(function (e) { m.className = 'msg bad'; m.textContent = e.message; });
+    };
+
+    window.VIEW_ENTER = window.VIEW_ENTER || {};
+    window.VIEW_ENTER.lists = load;
+  });
+</script>

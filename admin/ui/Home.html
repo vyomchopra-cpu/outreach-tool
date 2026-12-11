@@ -1,0 +1,194 @@
+<div class="view-head">
+  <h1 class="view-title">What needs you today</h1>
+  <div class="view-sub" id="homeVerdict">Loading…</div>
+</div>
+
+<div id="homeEmpty" class="surface lilac" style="display:none">
+  <strong style="font-size:16px">Nothing has been sent yet.</strong>
+  <div class="view-sub" style="margin:6px 0 14px">A first campaign takes about five minutes: choose who it goes to, who it's from, and what it says.</div>
+  <button id="btnHomeStart">Start your first campaign</button>
+</div>
+
+<div id="homeProblemsWrap" style="display:none">
+  <div class="sec-title" id="homeProblemsTitle">Fix these first</div>
+  <div id="homeProblems"></div>
+</div>
+
+<div id="homeCampaignsWrap" style="display:none">
+  <div class="sec-title">Your campaigns</div>
+  <div id="homeProblemCampaigns"></div>
+  <div id="homeHealthy"></div>
+</div>
+
+<details id="homeNoticesWrap" style="margin-top:28px; display:none">
+  <summary class="linkish" style="list-style:none">What we can't measure yet</summary>
+  <div id="homeNotices" class="footnote" style="margin-top:8px; line-height:1.7"></div>
+</details>
+
+<script>
+  window.addEventListener('DOMContentLoaded', function () {
+    let model = null;
+    let healthyOpen = false;
+
+    // ── data: live from the server, or a fixture in sample mode ──
+    function load() {
+      if (window.SAMPLE.on) { apply(window.sampleModel(window.SAMPLE.key)); return; }
+      google.script.run.withSuccessHandler(function (m) { hideBar(); apply(m); })
+        .withFailureHandler(function (e) { hideBar(); $('homeVerdict').innerHTML = '<span style="color:var(--bad)">Could not load: ' + esc(clean(e.message)) + '</span>'; })
+        .getHomeModel();
+    }
+    function apply(m) { model = m; window.HOME_MODEL = m; render(m); if (window.refreshCampaignsView) window.refreshCampaignsView(); }
+    window.reloadHome = load;
+
+    // ── what a button does ──
+    function call(fn, args, doneMsg) {
+      if (ui.sampleGuard()) return;
+      const run = google.script.run.withSuccessHandler(function () { hideBar(); ui.toast(doneMsg); load(); })
+        .withFailureHandler(function (e) { hideBar(); ui.toast(clean(e.message)); });
+      run[fn].apply(run, args);
+    }
+    const who = function (email) { return String(email || '').split('@')[0]; };
+    const FIX = {
+      restart_link: function (i) { call('emailSenderRestartLink', [i.senderEmail], 'Restart link sent to ' + who(i.senderEmail)); },
+      release: function (i) { if (confirm('Release the rest of this campaign now? Only do this if the first emails look right in the sender\'s Sent folder.')) call('releaseCanary', [i.campaignId], 'Released — the rest are scheduled'); },
+      stop: function (i) { if (confirm('Stop "' + i.campaignName + '"? Nothing more is sent until an admin resumes it.')) call('stopAutoCampaign', [i.campaignId], 'Campaign stopped'); },
+      nudge: function (i) { call('nudgeApproval', [i.campaignId], 'Reminder sent'); },
+      goto_kill: function () { window.showView('adminKill'); },
+      goto_lists: function () { window.showView('lists'); },
+      optouts_checked: function (i) { call('markOptoutsChecked', [i.senderEmail, ''], 'Recorded — thanks'); },
+      optouts_paste: function (i) {
+        const t = prompt('Paste any email addresses that asked to stop (separated by commas or new lines):');
+        if (t === null) return;
+        call('markOptoutsChecked', [i.senderEmail, t], t.trim() ? 'Opt-outs saved and suppressed' : 'Recorded — thanks');
+      },
+      clean_resume: function () { ui.toast('Clean & resume arrives with per-campaign halting — until then, stop it or ask an admin to resume.'); },
+      assign: function (i) { const f = document.getElementById('assign-' + i.id); if (f) { f.hidden = !f.hidden; } },
+    };
+
+    // ── rendering ──
+    function metricTile(label, m, kind) {
+      if (kind === 'meetings') {
+        return '<div class="metric"><div class="m-label">Meetings</div><div class="m-val">' + m.count + '</div><div class="m-note">booked · logged by hand</div></div>';
+      }
+      if (m.state !== 'measured') {
+        const msg = kind === 'replies' ? 'Can\'t see replies yet' : 'Can\'t see bounces yet';
+        const note = kind === 'bounces' ? 'The limit is ' + m.limit + '%, but we can\'t check it yet' : 'Check the sender\'s inbox';
+        return '<div class="metric na"><div class="m-label">' + label + '</div><div class="m-val">' + msg + '</div><div class="m-note">' + note + '</div></div>';
+      }
+      const over = kind === 'bounces' && m.over;
+      return '<div class="metric' + (over ? ' bad' : '') + '"><div class="m-label">' + label + '</div><div class="m-val">' + m.pct + '%</div>'
+        + '<div class="m-note">' + m.count + ' of ' + m.of + (kind === 'bounces' ? ' · limit ' + m.limit + '%' : ' replied') + '</div></div>';
+    }
+    function metricsHtml(c) {
+      return '<div class="metrics">' + metricTile('Replies', c.metrics.replies, 'replies') + metricTile('Bounces', c.metrics.bounces, 'bounces')
+        + metricTile('Meetings', c.metrics.meetings, 'meetings') + '</div>';
+    }
+    window.ui.metricsHtml = metricsHtml; // the Campaigns screen shows the same three tiles
+    function problemHtml(i, people) {
+      const chips = [ui.chip('', 'affects ' + ui.plural(i.people, 'person', 'people')), ui.chip('', 'open ' + ui.age(i.hoursOpen))];
+      if (i.assignedTo) chips.push(ui.chip(i.overdue ? 'bad' : '', who(i.assignedTo) + ' · by ' + ui.day(i.due) + (i.overdue ? ' — overdue' : '')));
+      const buttons = i.fixes.map(function (f) {
+        return '<button class="' + (f.id === 'assign' ? 'secondary ' : '') + 'tiny" data-act="homeFix" data-fix="' + esc(f.id) + '" data-id="' + esc(i.id) + '">' + esc(f.label) + '</button>';
+      }).join('');
+      const opts = people.map(function (e) { return '<option value="' + esc(e) + '">'; }).join('');
+      return '<div class="problem ' + esc(i.severity) + '"><div class="p-main"><strong>' + esc(i.summary) + '</strong>'
+        + '<div class="hint" style="margin-top:3px">' + esc(i.detail) + '</div><div class="p-meta">' + chips.join('') + '</div></div>'
+        + '<div class="p-actions">' + buttons + '</div>'
+        + '<div class="p-assign" id="assign-' + esc(i.id) + '" hidden>'
+        + '<input type="text" list="people-' + esc(i.id) + '" id="asg-who-' + esc(i.id) + '" placeholder="Who should fix it? name@moveinsync.com" value="' + esc(i.assignedTo) + '">'
+        + '<datalist id="people-' + esc(i.id) + '">' + opts + '</datalist>'
+        + '<input type="date" id="asg-due-' + esc(i.id) + '" value="' + esc(i.due || '') + '">'
+        + '<input type="text" id="asg-note-' + esc(i.id) + '" placeholder="Note (optional)" style="min-width:220px">'
+        + '<button class="tiny" data-act="homeAssign" data-id="' + esc(i.id) + '">Assign</button></div></div>';
+    }
+    function campaignCard(c) {
+      const pct = c.people ? Math.round((c.sent / c.people) * 100) : 0;
+      return '<div class="card" style="margin-top:10px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><strong style="font-size:14.5px">' + esc(c.name) + '</strong>'
+        + ui.chip(c.status === 'halted' || c.status === 'paused' ? 'bad' : 'warn', c.statusLabel) + '<span class="spacer"></span>'
+        + '<span class="hint">' + ui.num(c.sent) + ' of ' + ui.num(c.people) + ' sent · ' + ui.num(c.left) + ' left' + (c.finishesOn ? ' · finishes ' + ui.day(c.finishesOn) : '') + '</span></div>'
+        + '<div class="progress" style="margin-top:8px"><i style="width:' + pct + '%"></i></div>' + metricsHtml(c) + '</div>';
+    }
+    function healthyTable(list) {
+      return '<table class="slim"><tr><th>Campaign</th><th>Status</th><th>Progress</th><th>Finishes</th></tr>' + list.map(function (c) {
+        const pct = c.people ? Math.round((c.sent / c.people) * 100) : 0;
+        return '<tr class="click" data-act="homeOpenCampaign" data-id="' + esc(c.id) + '"><td><strong>' + esc(c.name) + '</strong></td><td>' + esc(c.statusLabel) + '</td>'
+          + '<td><div class="progress"><i style="width:' + pct + '%"></i></div><div class="hint">' + ui.num(c.sent) + ' of ' + ui.num(c.people) + '</div></td>'
+          + '<td>' + (c.finishesOn ? ui.day(c.finishesOn) : '—') + '</td></tr>';
+      }).join('') + '</table>';
+    }
+    function render(m) {
+      const v = m.verdict;
+      // header chip: the same number as the list below, always
+      const chip = $('issueChip');
+      if (v.open > 0) { chip.style.display = ''; chip.className = 'chip ' + (v.critical ? 'bad' : 'warn'); chip.innerHTML = '<span class="dot"></span>' + v.open + (v.open === 1 ? ' needs' : ' need') + ' you'; }
+      else chip.style.display = 'none';
+
+      const bits = [];
+      if (m.state !== 'empty') {
+        if (v.sending) bits.push(ui.plural(v.sending, 'campaign') + ' sending' + (v.finishesOn ? ', finishing ' + ui.day(v.finishesOn) : ''));
+        bits.push(m.senders.ready + ' of ' + ui.plural(m.senders.total, 'sender') + ' ready to send');
+      }
+      // Colour means state: "nothing yet" is not good news, so it stays neutral.
+      $('homeVerdict').innerHTML = '<strong style="color:' + (v.open ? (v.critical ? 'var(--bad)' : 'var(--warn)') : (m.state === 'empty' ? 'var(--ink)' : 'var(--good)')) + '">' + esc(v.line) + '</strong>'
+        + (bits.length ? ' · ' + esc(bits.join(' · ')) : '');
+
+      $('homeEmpty').style.display = m.state === 'empty' ? '' : 'none';
+
+      const people = Array.from(new Set([].concat(
+        m.campaigns.map(function (c) { return c.runner; }), m.campaigns.map(function (c) { return c.requester; }),
+        m.issues.map(function (i) { return i.senderEmail; }))).values()).filter(Boolean);
+      $('homeProblemsWrap').style.display = m.issues.length ? '' : 'none';
+      $('homeProblemsTitle').textContent = m.issues.length === 1 ? 'Fix this first' : 'Fix these first — biggest and oldest at the top';
+      $('homeProblems').innerHTML = m.issues.map(function (i) { return problemHtml(i, people); }).join('');
+
+      const sick = m.campaigns.filter(function (c) { return c.problem; });
+      const fine = m.campaigns.filter(function (c) { return !c.problem; });
+      $('homeCampaignsWrap').style.display = m.campaigns.length ? '' : 'none';
+      $('homeProblemCampaigns').innerHTML = sick.map(campaignCard).join('');
+      $('homeHealthy').innerHTML = fine.length
+        ? '<div style="margin-top:12px"><span class="chip good"><span class="dot"></span>' + (sick.length ? ui.plural(fine.length, 'other campaign is', 'other campaigns are') : (fine.length === 1 ? 'Your campaign is' : 'All ' + fine.length + ' campaigns are')) + ' healthy</span> '
+          + '<button class="linkish" data-act="homeToggleHealthy">' + (healthyOpen ? 'Hide them' : 'Show them') + '</button></div>' + (healthyOpen ? '<div class="card" style="margin-top:8px">' + healthyTable(fine) + '</div>' : '')
+        : '';
+      $('homeNoticesWrap').style.display = m.notices.length ? '' : 'none';
+      $('homeNotices').innerHTML = m.notices.map(function (n) { return '<div>• ' + esc(n) + '</div>'; }).join('');
+    }
+
+    // ── clicks (one delegated handler: ROW_ACTIONS is the page's shared dispatcher) ──
+    const byId = function (id) { return (model ? model.issues : []).filter(function (i) { return i.id === id; })[0]; };
+    ROW_ACTIONS.homeFix = function (d) { const i = byId(d.id); if (i && FIX[d.fix]) FIX[d.fix](i); };
+    ROW_ACTIONS.homeAssign = function (d) {
+      if (ui.sampleGuard()) return;
+      const who_ = $('asg-who-' + d.id).value.trim(), due = $('asg-due-' + d.id).value, note = $('asg-note-' + d.id).value;
+      google.script.run.withSuccessHandler(function (r) { hideBar(); ui.toast('Assigned to ' + who(r.assignedTo) + ' — they\'ve been emailed'); load(); })
+        .withFailureHandler(function (e) { hideBar(); ui.toast(clean(e.message)); }).assignIssue(d.id, who_, due, note);
+    };
+    ROW_ACTIONS.homeToggleHealthy = function () { healthyOpen = !healthyOpen; render(model); };
+    ROW_ACTIONS.homeOpenCampaign = function (d) { window.CAMPAIGN_OPEN = d.id; window.showView('campaigns'); };
+    $('btnHomeStart').onclick = function () { window.showView('new'); };
+
+    // ── sample data (admin only): flip the whole screen to a fixture, loudly ──
+    function setSample(on, key) {
+      window.SAMPLE.on = on; if (key) window.SAMPLE.key = key;
+      $('sampleBanner').style.display = on ? '' : 'none';
+      $('btnSampleToggle').textContent = on ? 'Leave sample data' : 'Preview with sample data';
+      if (on) {
+        $('sampleBanner').innerHTML = 'SAMPLE DATA — not real. Nothing you click here changes anything. &nbsp; Show: <select id="sampleState" style="width:auto;display:inline-block">'
+          + window.SAMPLE_STATES.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === window.SAMPLE.key ? ' selected' : '') + '>' + esc(s[1]) + '</option>'; }).join('') + '</select>';
+        $('sampleState').onchange = function () { window.SAMPLE.key = this.value; load(); };
+      }
+      load();
+    }
+    $('btnSampleToggle').onclick = function () { setSample(!window.SAMPLE.on); };
+    const realShow = window.showView;
+    window.showView = function (v, n) {
+      if (window.SAMPLE.on && ['home', 'campaigns'].indexOf(v) === -1) { setSample(false); ui.toast('Left sample data — it only covers Home and Campaigns.'); }
+      realShow(v, n);
+    };
+    window.setSample = setSample;
+
+    window.VIEW_ENTER = window.VIEW_ENTER || {};
+    window.VIEW_ENTER.home = load;
+    load();
+    setInterval(function () { if ($('tab-home').classList.contains('active') && !window.SAMPLE.on) load(); }, 60000);
+  });
+</script>

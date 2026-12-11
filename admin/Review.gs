@@ -41,8 +41,10 @@ function reviewDraft_(input, actor, now) {
   const add = function (id, level, text) { checks.push({ id: id, level: level, text: text }); };
 
   // ── the message itself (the same preflight a launch runs) ──
+  // The simple editor's text is checked the way it will be sent: cleaned, with the opt-out line added.
+  const body = input.bodyMode === 'simple' ? withComplianceFooter_(sanitizeSimpleHtml_(input.bodySource)) : String(input.bodySource || '');
   const pseudo = {
-    id: '', subject: String(input.subject || ''), preheader: String(input.preheader || ''), body_source: String(input.bodySource || ''),
+    id: '', subject: String(input.subject || ''), preheader: String(input.preheader || ''), body_source: body,
     sender_pool: pool.join(','), interval_minutes: input.intervalMinutes || '', track_opens: input.trackOpens, track_clicks: input.trackClicks,
   };
   runPreflight_(pseudo).checks.forEach(function (c) { const line = plainPreflightLine_(c); if (line) checks.push(line); });

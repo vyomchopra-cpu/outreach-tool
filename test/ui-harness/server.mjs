@@ -69,13 +69,16 @@ const STUB = `<script>
   })() } };
 </script>`;
 
-function page() {
+function page(sample) {
   const ui = (n) => readFileSync(`admin/ui/${n}.html`, 'utf8');
   let html = ui('Index')
     .replace(/<\?!= include_\('ui\/(\w+)'\) \?>/g, (_, n) => ui(n))
     .replace('<?= adminEmail ?>', ADMIN);
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`
-    + `<title>MIS Outreach (harness)</title></head><body>${STUB}${html}</body></html>`;
+    + `<title>MIS Outreach (harness)</title></head><body>${STUB}${html}`
+    // ?sample=<state> opens straight into that sample state (used to take the screenshots in docs/redesign-screens)
+    + (sample ? `<script>window.addEventListener('load', function () { setTimeout(function () { window.setSample(true, ${JSON.stringify(sample)}); }, 600); });</script>` : '')
+    + `</body></html>`;
 }
 
 // ── what a sender's agent would do ───────────────────────────
@@ -101,7 +104,7 @@ function simulate(action) {
 
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
-  if (req.method === 'GET' && url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(page()); }
+  if (req.method === 'GET' && url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(page(/^\w+$/.test(url.searchParams.get('sample') || '') ? url.searchParams.get('sample') : '')); }
   if (req.method === 'GET' && url.pathname.startsWith('/sim/')) {
     res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(String(simulate(url.pathname.slice(5))));
   }

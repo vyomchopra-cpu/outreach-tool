@@ -1,0 +1,38 @@
+<div class="view-head">
+  <h1 class="view-title">Alerts — what the system has noticed</h1>
+  <div class="view-sub">Open alerts clear themselves when the cause goes away. Resolved ones stay here for a week.</div>
+</div>
+<div class="card">
+  <button id="btnAlertsCheck" class="secondary">Check now</button>
+  <div id="alertsMsg" class="msg"></div>
+  <div id="alertsList" style="margin-top:8px">Loading…</div>
+</div>
+<script>
+  window.addEventListener('DOMContentLoaded', function () {
+    function render(list) {
+      const open = list.filter(function (i) { return i.state === 'open'; });
+      const done = list.filter(function (i) { return i.state !== 'open'; });
+      const row = function (i) {
+        const live = i.state === 'open';
+        return '<div class="row"><span><strong>' + esc(i.summary) + '</strong><div class="hint">' + esc(i.detail) + '</div>'
+          + '<div class="hint">Opened ' + esc(String(i.ts).slice(0, 16).replace('T', ' ')) + (i.assignedTo ? ' · assigned to ' + esc(i.assignedTo) + (i.due ? ' by ' + esc(i.due) : '') : '')
+          + (!live && i.resolvedAt ? ' · cleared ' + esc(String(i.resolvedAt).slice(0, 16).replace('T', ' ')) : '') + '</div></span>'
+          + ui.chip(live ? (i.severity === 'critical' ? 'bad' : 'warn') : 'good', live ? 'open' : 'resolved') + '</div>';
+      };
+      $('alertsList').innerHTML = (open.length ? open.map(row).join('') : '<div class="empty">Nothing open — all clear.</div>')
+        + (done.length ? '<div class="sec-title">Resolved in the last week</div>' + done.map(row).join('') : '');
+    }
+    function load() {
+      google.script.run.withSuccessHandler(function (l) { hideBar(); render(l); })
+        .withFailureHandler(function (e) { hideBar(); $('alertsList').innerHTML = '<div class="msg bad">' + esc(clean(e.message)) + '</div>'; }).getRecentIncidents();
+    }
+    $('btnAlertsCheck').onclick = function () {
+      setMsg('alertsMsg', 'Checking…');
+      google.script.run.withSuccessHandler(function (r) {
+        hideBar(); setMsg('alertsMsg', r.opened + ' new, ' + r.resolved + ' cleared.', 'good'); load();
+      }).withFailureHandler(fail('alertsMsg')).runHealthCheckNow();
+    };
+    window.VIEW_ENTER = window.VIEW_ENTER || {};
+    window.VIEW_ENTER.adminAlerts = load;
+  });
+</script>

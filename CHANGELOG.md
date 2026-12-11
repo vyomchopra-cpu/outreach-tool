@@ -12,6 +12,43 @@ belongs in the commit message and the file it touched, not here.
 
 ---
 
+## [Unreleased] — UI and workflow redesign (planned as 0.20.0)
+
+No sending rule changed. The first-5 release, 24-hour test send, preflight blocks, ramped caps, 9–5 weekday
+window, 3% bounce halt, kill switch, permanent opt-outs and verify-before-send are all enforced exactly as
+before, and the build now fails if any of those values moves.
+
+### Changed
+- **Five screens instead of eight tabs.** Home · New campaign · Campaigns · Lists, and one **Admin** entry that
+  holds Alerts, Senders & access, Diagnostics, Settings & tools and the kill switch. The old Compose, Audience,
+  Launch and Results tabs are still there under Admin until the new flow has proven itself.
+- **Home answers "what needs me?"** One line of verdict, then only the problems, biggest first (people affected ×
+  hours open, red problems weighted up), each with a fix button or an assignee and a date. Healthy campaigns
+  fold away. Replies, bounces (against the 3% limit) and meetings show as **"can't see yet"** when they can't be
+  measured — never as a reassuring 0.
+- **New campaign is one guided flow:** Request → Audience → Message → Checks → Send. Plain-English checks,
+  a simple editor with starting points (HTML, scheduling clock, gap and tracking live under Advanced),
+  desktop/phone preview, and the finish date shown before you press Send. Drop a CSV or Excel file for the list.
+- **The kill switch moved to Admin**, is labelled "Stop ALL sending for everyone", and needs STOP typed.
+
+### Added
+- **Problems have a life.** Alerts open, refresh, and close themselves when the cause clears; removed senders no
+  longer raise them. Anyone can be assigned a problem with a date; it stays on Home, red when overdue. The
+  requester is emailed when their campaign finishes or hits a problem.
+- **Campaigns** screen with where each campaign is, who it's waiting on, reminders, "send the rest", stop, and a
+  place to log meetings (the only source of that number).
+- **Lists** screen: upload, summary, check addresses, remove, and paste opt-outs.
+- **Sample data** (admin): six Home states — first use, healthy, mid-send, halted, dead agent, 2,000 people —
+  clearly bannered, nothing clicked there changes anything.
+
+### Not done yet
+- Pulling the list and copy from the request form's Drive links (needs a Drive read permission — your call).
+- Self-serve for Mimi and Swati (needs server-side member roles; today every function requires admin).
+- Per-campaign bounce halting and the "Clean & resume" button. Replies and bounces stay invisible until the
+  Gmail API is granted; follow-ups stay off for the same reason.
+
+---
+
 ## [0.19.0] — 2026-12-11
 
 ### Added

@@ -190,5 +190,7 @@ function getBootstrap() {
     config: getClientConfig(),
     killSwitch: isKillSwitchOn_(),
     campaigns: listCampaigns(),
+    // Only admins can reach this function today; self-serve roles arrive with the server-side role checks.
+    role: 'admin',
   };
 }

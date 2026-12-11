@@ -1,0 +1,128 @@
+<div class="view-head">
+  <h1 class="view-title">How your campaigns are doing</h1>
+  <div class="view-sub" id="cmSub">Loading…</div>
+</div>
+<div id="cmList"></div>
+<div id="cmDetail" style="display:none"></div>
+
+<script>
+  window.addEventListener('DOMContentLoaded', function () {
+    let openId = '';
+    let auto = {}; // id -> listAutoCampaigns row (live only: where each campaign is, and who it is waiting for)
+
+    const who = function (e) { return String(e || '').split('@')[0]; };
+    const model = function () { return window.HOME_MODEL || null; };
+    const find = function (id) { return ((model() || {}).campaigns || []).filter(function (c) { return c.id === id; })[0]; };
+    const pctSent = function (c) { return c.people ? Math.round((c.sent / c.people) * 100) : 0; };
+    const tone = function (c) { return c.status === 'halted' || c.status === 'paused' ? 'bad' : (c.status === 'completed' ? 'good' : 'warn'); };
+
+    function drawList() {
+      const m = model();
+      $('cmDetail').style.display = 'none'; $('cmList').style.display = '';
+      if (!m) { $('cmSub').textContent = 'Loading…'; return; }
+      if (!m.campaigns.length) {
+        $('cmSub').textContent = 'No campaigns yet';
+        $('cmList').innerHTML = '<div class="surface lilac"><strong>Nothing here yet.</strong><div class="view-sub" style="margin:6px 0 12px">Once you send a campaign it shows up here with its replies, bounces and meetings.</div><button data-act="cmNew">Start a campaign</button></div>';
+        return;
+      }
+      const sending = m.campaigns.filter(function (c) { return c.active; }).length;
+      $('cmSub').textContent = ui.plural(m.campaigns.length, 'campaign') + (sending ? ' · ' + sending + ' sending now' : '') + (m.verdict.open ? ' · ' + ui.plural(m.verdict.open, 'thing') + ' to fix' : '');
+      $('cmList').innerHTML = '<table class="slim"><tr><th>Campaign</th><th>Status</th><th>Progress</th><th>Finishes</th></tr>' + m.campaigns.map(function (c) {
+        return '<tr class="click" data-act="cmOpen" data-id="' + esc(c.id) + '"><td><strong>' + esc(c.name) + '</strong>' + (c.problem ? ' ' + ui.chip('bad', 'needs you') : '')
+          + '<div class="hint">requested by ' + esc(who(c.requester)) + '</div></td><td>' + ui.chip(tone(c), c.statusLabel) + '</td>'
+          + '<td><div class="progress"><i style="width:' + pctSent(c) + '%"></i></div><div class="hint">' + ui.num(c.sent) + ' of ' + ui.num(c.people) + ' sent</div></td>'
+          + '<td>' + (c.finishesOn ? ui.day(c.finishesOn) : '—') + '</td></tr>';
+      }).join('') + '</table>';
+    }
+
+    function drawDetail(id) {
+      const c = find(id), m = model();
+      if (!c) { openId = ''; return drawList(); }
+      openId = id;
+      $('cmList').style.display = 'none'; $('cmDetail').style.display = '';
+      $('cmSub').textContent = c.name;
+      const a = auto[id];
+      const stopped = c.status === 'halted' || c.status === 'paused';
+      const mine = (m.issues || []).filter(function (i) { return i.campaignId === id || (i.senderEmail && c.senders.indexOf(i.senderEmail) !== -1); });
+
+      let h = '<button class="linkish" data-act="cmBack">← All campaigns</button>'
+        + '<div class="card" style="margin-top:8px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><strong style="font-size:16px">' + esc(c.name) + '</strong>'
+        + ui.chip(tone(c), c.statusLabel) + '<span class="spacer"></span>'
+        + (c.active || c.status === 'awaiting_approval' ? '<button class="secondary tiny" data-act="cmStop" data-id="' + esc(id) + '">Stop campaign</button>' : '') + '</div>'
+        + (c.note ? '<div class="hint" style="margin-top:6px">' + esc(c.note) + '</div>' : '')
+        + '<div class="progress" style="margin-top:10px"><i style="width:' + pctSent(c) + '%"></i></div>'
+        + '<div class="hint" style="margin-top:4px">' + ui.num(c.sent) + ' of ' + ui.num(c.people) + ' sent · ' + ui.num(c.left) + ' left' + (c.finishesOn ? ' · finishes ' + ui.day(c.finishesOn) : '') + '</div>'
+        + window.ui.metricsHtml(c) + '</div>';
+
+      if (mine.length) {
+        h += '<div class="sec-title">Needs fixing</div>' + mine.map(function (i) {
+          return '<div class="problem ' + esc(i.severity) + '"><div class="p-main"><strong>' + esc(i.summary) + '</strong><div class="hint" style="margin-top:3px">' + esc(i.detail) + '</div></div>'
+            + '<div class="p-actions"><button class="tiny" data-act="cmHome">Fix on Home</button></div></div>';
+        }).join('');
+      }
+
+      // where it is
+      if (a) {
+        h += '<div class="sec-title">Where it is</div><div class="rail">' + a.steps.map(function (s, i) {
+          return '<div class="rstep ' + (i < a.step || a.step === a.steps.length - 1 ? 'done' : (i === a.step ? '' : 'todo')) + '"' + (i === a.step && !a.stopped ? ' style="border-color:var(--accent);color:var(--accent)"' : '') + '><span class="mark">' + (i < a.step ? '✓' : (i + 1)) + '</span>' + esc(s) + '</div>';
+        }).join('') + '</div>';
+        if (a.approvals && a.approvals.length) {
+          h += '<div class="surface" style="background:var(--panel);border:1px solid var(--line);margin-top:10px">' + a.approvals.map(function (p) {
+            const ok = p.state === 'approved';
+            return '<div class="checkline ' + (ok ? 'ok' : 'warn') + '"><span class="ico">' + (ok ? '✓' : '…') + '</span><span><strong>' + esc(who(p.email)) + '</strong> — ' + (ok ? 'approved' : esc(p.detail || 'waiting for approval')) + '</span></div>';
+          }).join('') + (a.approvals.every(function (p) { return p.state === 'approved'; }) ? '' : '<div style="margin-top:8px"><button class="secondary tiny" data-act="cmNudge" data-id="' + esc(id) + '">Send a reminder</button></div>') + '</div>';
+        }
+        if (c.status === 'canary_wait') {
+          h += '<div class="surface peach" style="margin-top:10px"><strong>The first emails are out.</strong><div class="hint" style="margin:4px 0 10px">Look at them in the sender\'s Sent folder. If they look right, send the rest.</div>'
+            + '<button data-act="cmRelease" data-id="' + esc(id) + '">Send the rest</button></div>';
+        }
+      } else if (window.SAMPLE && window.SAMPLE.on) {
+        h += '<div class="footnote">Sample data: the step-by-step progress appears here on a live campaign.</div>';
+      }
+
+      h += '<div class="sec-title">Meetings</div><div class="surface" style="background:var(--panel);border:1px solid var(--line);margin-top:6px">'
+        + '<div class="hint" style="margin-bottom:8px">We can\'t see meetings automatically. When someone from this campaign books one, add their email so the number stays honest.</div>'
+        + '<input id="cmMeet" type="email" placeholder="who booked? name@company.com" style="width:100%;max-width:320px;display:inline-block"> <button class="tiny" data-act="cmMeeting" data-id="' + esc(id) + '">Log a meeting</button></div>'
+        + '<div class="footnote" style="margin-top:14px">Requested by ' + esc(who(c.requester)) + ' · run by ' + esc(who(c.runner)) + ' · sending as ' + esc(c.senders.map(who).join(', ') || '—') + '. One email per person: we can\'t yet tell who has replied, so there are no follow-ups.</div>';
+      $('cmDetail').innerHTML = h;
+    }
+
+    function loadAuto(then) {
+      if (window.SAMPLE && window.SAMPLE.on) { auto = {}; return then(); }
+      google.script.run.withSuccessHandler(function (rows) {
+        hideBar(); auto = {}; (rows || []).forEach(function (r) { auto[r.id] = r; }); then();
+      }).withFailureHandler(function () { hideBar(); then(); }).listAutoCampaigns();
+    }
+    function call(fn, args, doneMsg) {
+      if (ui.sampleGuard()) return;
+      const run = google.script.run.withSuccessHandler(function () { hideBar(); ui.toast(doneMsg); if (window.reloadHome) window.reloadHome(); })
+        .withFailureHandler(function (e) { hideBar(); ui.toast(clean(e.message)); });
+      run[fn].apply(run, args);
+    }
+
+    ROW_ACTIONS.cmOpen = function (d) { loadAuto(function () { drawDetail(d.id); }); };
+    ROW_ACTIONS.cmBack = function () { openId = ''; drawList(); };
+    ROW_ACTIONS.cmNew = function () { window.showView('new'); };
+    ROW_ACTIONS.cmHome = function () { window.showView('home'); };
+    ROW_ACTIONS.cmStop = function (d) { const c = find(d.id); if (c && confirm('Stop "' + c.name + '"? Nothing more is sent until an admin resumes it.')) call('stopAutoCampaign', [d.id], 'Campaign stopped'); };
+    ROW_ACTIONS.cmRelease = function (d) { if (confirm('Send the rest now? Only do this if the first emails look right.')) call('releaseCanary', [d.id], 'Released — the rest is being scheduled'); };
+    ROW_ACTIONS.cmNudge = function (d) { call('nudgeApproval', [d.id], 'Reminder sent'); };
+    ROW_ACTIONS.cmMeeting = function (d) {
+      const e = $('cmMeet').value.trim(); if (!e) { ui.toast('Add the email of the person who booked.'); return; }
+      call('logMeeting', [d.id, e], 'Meeting logged');
+    };
+
+    // Home calls this whenever it reloads, so the two screens never show different numbers.
+    window.refreshCampaignsView = function () {
+      if (!$('tab-campaigns').classList.contains('active')) return;
+      if (openId) loadAuto(function () { drawDetail(openId); }); else drawList();
+    };
+    window.VIEW_ENTER = window.VIEW_ENTER || {};
+    window.VIEW_ENTER.campaigns = function () {
+      const want = window.CAMPAIGN_OPEN; window.CAMPAIGN_OPEN = '';
+      if (window.reloadHome) window.reloadHome(); // always refetch: what's on screen first is the last known state
+      if (want) { loadAuto(function () { drawDetail(want); }); return; }
+      openId = ''; drawList();
+    };
+  });
+</script>

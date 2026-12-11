@@ -1,0 +1,59 @@
+<script>
+  /* Small helpers shared by the new screens. Functions only — nothing here runs until a screen calls it. */
+  window.ui = {
+    toast: function (msg) {
+      let t = document.getElementById('toast');
+      if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; document.body.appendChild(t); }
+      t.textContent = msg; t.classList.add('show');
+      clearTimeout(window.ui._t); window.ui._t = setTimeout(function () { t.classList.remove('show'); }, 3200);
+    },
+    /** In sample mode no action may touch anything; say so and stop. Returns true when the caller must stop. */
+    sampleGuard: function () {
+      if (window.SAMPLE && window.SAMPLE.on) { window.ui.toast('This is sample data — nothing was changed.'); return true; }
+      return false;
+    },
+    chip: function (tone, text) { return '<span class="chip ' + (tone || '') + '">' + esc(text) + '</span>'; },
+    plural: function (n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); },
+    day: function (iso) {
+      if (!iso) return '';
+      const d = new Date(String(iso).slice(0, 10) + 'T12:00:00');
+      return isNaN(d) ? '' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+    },
+    age: function (hours) {
+      if (hours < 1) return 'just now';
+      if (hours < 24) return Math.round(hours) + 'h';
+      return Math.round(hours / 24) + ' day' + (Math.round(hours / 24) === 1 ? '' : 's');
+    },
+    num: function (n) { return Number(n).toLocaleString('en-GB'); },
+    /** File -> { kind: 'xlsx'|'csv', content } for the server (Excel travels as base64, text as text). */
+    readFile: function (file) {
+      return new Promise(function (resolve, reject) {
+        const r = new FileReader();
+        if (/\.xlsx$/i.test(file.name)) {
+          r.onload = function () {
+            const bytes = new Uint8Array(r.result); let bin = '';
+            for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+            resolve({ kind: 'xlsx', content: btoa(bin), name: file.name });
+          };
+          r.readAsArrayBuffer(file);
+        } else if (/\.xls$/i.test(file.name)) {
+          reject(new Error('Old .xls files can\'t be read — save it as .xlsx or CSV first.'));
+        } else {
+          r.onload = function () { resolve({ kind: 'csv', content: String(r.result), name: file.name }); };
+          r.readAsText(file);
+        }
+        r.onerror = function () { reject(new Error('That file could not be read.')); };
+      });
+    },
+    /** Makes an element accept a dropped file or a click-to-choose; calls onFile(file). */
+    dropzone: function (el, accept, onFile) {
+      const input = document.createElement('input');
+      input.type = 'file'; input.accept = accept; input.style.display = 'none'; el.appendChild(input);
+      el.onclick = function (e) { if (e.target !== input) input.click(); };
+      input.onchange = function () { if (input.files[0]) onFile(input.files[0]); input.value = ''; };
+      ['dragenter', 'dragover'].forEach(function (ev) { el.addEventListener(ev, function (e) { e.preventDefault(); el.classList.add('over'); }); });
+      ['dragleave', 'drop'].forEach(function (ev) { el.addEventListener(ev, function (e) { e.preventDefault(); el.classList.remove('over'); }); });
+      el.addEventListener('drop', function (e) { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) onFile(f); });
+    },
+  };
+</script>

@@ -10,27 +10,20 @@
   enforced server-side: this makes the order legible, it does not police it.
 -->
 <style>
+  /* Soft pastel palette. Red, amber and green are RESERVED FOR STATE (a chip, a dot, a bar that means
+     "this is fine / look at this / this is wrong"); decoration uses the pastel surfaces only. Light only:
+     one carefully-checked palette is worth more than two uneven ones. */
   :root {
-    color-scheme: light dark;
-    --bg:#fbfbfd; --panel:#ffffff; --ink:#15161a; --muted:#6b6f76;
-    --line:#e4e6eb; --line-soft:#eef0f4;
-    --accent:#3b5bfd; --accent-soft:#eef1ff;
-    --good:#12805c; --good-soft:#e6f6f0;
-    --warn:#9a6b00; --warn-soft:#fdf3e0;
-    --bad:#c02b3a; --bad-soft:#fdecee;
-    --radius:12px;
-    --shadow:0 1px 2px rgba(16,18,26,.04), 0 4px 16px rgba(16,18,26,.05);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg:#0f1115; --panel:#161920; --ink:#e9eaee; --muted:#9aa0aa;
-      --line:#272b34; --line-soft:#1e222a;
-      --accent:#7d92ff; --accent-soft:#1c2242;
-      --good:#4ecf9a; --good-soft:#132a22;
-      --warn:#e0aa4a; --warn-soft:#2c2415;
-      --bad:#ef6b7a;  --bad-soft:#2e1a1e;
-      --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25);
-    }
+    color-scheme: light;
+    --bg:#f7f6fb; --panel:#ffffff; --ink:#2b2842; --muted:#6c6885;
+    --line:#e6e3f1; --line-soft:#f0eef8;
+    --accent:#6a60d6; --accent-soft:#eeebfd;
+    --lilac:#f1ecfb; --sky:#e7f1fb; --mint:#e6f4ee; --peach:#fdeee5;
+    --good:#2c8a66; --good-soft:#e2f4ea;
+    --warn:#a06c12; --warn-soft:#fdf0d6;
+    --bad:#c23f4d;  --bad-soft:#fde7ea;
+    --radius:14px;
+    --shadow:0 1px 2px rgba(60,50,110,.05), 0 6px 20px rgba(60,50,110,.06);
   }
   * { box-sizing:border-box; }
   body {
@@ -166,6 +159,72 @@
   .skel { background:linear-gradient(90deg, var(--line-soft) 25%, var(--line) 37%, var(--line-soft) 63%);
     background-size:400% 100%; animation:shimmer 1.4s ease infinite; border-radius:6px; }
   @keyframes shimmer { 0% { background-position:100% 0; } 100% { background-position:0 0; } }
+
+  [hidden] { display:none !important; }
+  /* ── redesign: titles, problems, metrics, stepper ── */
+  .view-head { margin:26px 0 6px; }
+  h1.view-title { font-size:22px; letter-spacing:-.02em; margin:0 0 4px; }
+  .view-sub { color:var(--muted); font-size:14px; }
+  .sec-title { font-size:12px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:26px 0 8px; font-weight:600; }
+  .surface { border-radius:var(--radius); padding:18px 20px; margin-top:14px; }
+  .surface.lilac { background:var(--lilac); } .surface.sky { background:var(--sky); }
+  .surface.mint { background:var(--mint); } .surface.peach { background:var(--peach); }
+  .banner { padding:9px 24px; font-size:13px; text-align:center; border-bottom:1px solid var(--line); }
+  .banner.bad { background:var(--bad-soft); color:var(--bad); font-weight:600; }
+  .banner.sample { background:var(--warn-soft); color:var(--warn); font-weight:600; }
+  .pill-bar { display:flex; gap:6px; flex-wrap:wrap; margin:18px 0 0; padding-bottom:12px; border-bottom:1px solid var(--line); }
+  .pill-bar button { background:var(--panel); color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:6px 14px; font-size:12.5px; margin:0; }
+  .pill-bar button:hover { color:var(--ink); }
+  .pill-bar button.active { background:var(--accent-soft); color:var(--accent); border-color:transparent; font-weight:600; }
+  .pill-bar .gap { flex:1; }
+  .problem { display:flex; gap:16px; align-items:flex-start; background:var(--panel); border:1px solid var(--line); border-left:4px solid var(--warn);
+             border-radius:var(--radius); padding:14px 16px; margin-top:10px; box-shadow:var(--shadow); flex-wrap:wrap; }
+  .problem.critical { border-left-color:var(--bad); }
+  .problem .p-main { flex:1; min-width:260px; }
+  .problem .p-main strong { font-size:14.5px; }
+  .problem .p-meta { margin-top:6px; display:flex; gap:6px; flex-wrap:wrap; }
+  .problem .p-actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; max-width:44%; }
+  .p-assign { flex-basis:100%; margin-top:2px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .p-assign input { width:auto; min-width:190px; }
+  .metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:10px; }
+  .metric { background:var(--line-soft); border-radius:10px; padding:10px 12px; }
+  .metric .m-label { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .metric .m-val { font-size:17px; font-weight:600; margin-top:2px; }
+  .metric .m-note { font-size:11.5px; color:var(--muted); margin-top:2px; }
+  .metric.bad { background:var(--bad-soft); } .metric.bad .m-val { color:var(--bad); }
+  .metric.na .m-val { font-size:13.5px; font-weight:500; color:var(--muted); }
+  table.slim { width:100%; border-collapse:collapse; font-size:13px; }
+  table.slim th { text-align:left; font-weight:600; font-size:11.5px; color:var(--muted); padding:6px 8px; text-transform:uppercase; letter-spacing:.05em; }
+  table.slim td { padding:10px 8px; border-top:1px solid var(--line-soft); vertical-align:top; }
+  table.slim tr.click { cursor:pointer; } table.slim tr.click:hover { background:var(--line-soft); }
+  .progress { height:6px; border-radius:99px; background:var(--line); overflow:hidden; min-width:90px; }
+  .progress > i { display:block; height:100%; background:var(--accent); border-radius:99px; }
+  .linkish { background:none; border:none; color:var(--accent); padding:4px 0; font-size:13px; cursor:pointer; margin:0; text-decoration:underline; }
+  .stepper { display:flex; gap:6px; margin:22px 0 4px; flex-wrap:wrap; }
+  .stepper .st { display:flex; align-items:center; gap:8px; padding:7px 14px; border-radius:999px; background:var(--panel); border:1px solid var(--line); font-size:13px; color:var(--muted); }
+  .stepper .st .n { width:20px; height:20px; border-radius:50%; background:var(--line-soft); display:inline-flex; align-items:center; justify-content:center; font-size:11px; font-weight:600; }
+  .stepper .st.done { color:var(--ink); } .stepper .st.done .n { background:var(--accent-soft); color:var(--accent); }
+  .stepper .st.here { background:var(--accent-soft); color:var(--accent); border-color:transparent; font-weight:600; } .stepper .st.here .n { background:var(--accent); color:#fff; }
+  .choice { display:flex; gap:12px; flex-wrap:wrap; margin-top:12px; }
+  .choice > button { flex:1; min-width:220px; text-align:left; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px; margin:0; }
+  .choice > button:hover { border-color:var(--accent); } .choice > button.on { border-color:var(--accent); background:var(--accent-soft); }
+  .choice > button strong { display:block; font-size:14.5px; } .choice > button span { color:var(--muted); font-size:12.5px; }
+  .dropzone { border:2px dashed var(--line); border-radius:var(--radius); padding:18px; text-align:center; color:var(--muted); font-size:13px; background:var(--panel); cursor:pointer; }
+  .dropzone.over { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
+  .checkline { display:flex; gap:10px; align-items:flex-start; padding:7px 0; font-size:13.5px; border-top:1px solid var(--line-soft); }
+  .checkline:first-child { border-top:none; }
+  .checkline .ico { width:20px; height:20px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:12px; flex:none; margin-top:1px; }
+  .checkline.ok .ico { background:var(--good-soft); color:var(--good); } .checkline.warn .ico { background:var(--warn-soft); color:var(--warn); }
+  .checkline.block .ico { background:var(--bad-soft); color:var(--bad); }
+  .editor { min-height:170px; border:1px solid var(--line); border-radius:10px; padding:12px 14px; background:var(--panel); font-size:14.5px; line-height:1.6; }
+  .editor:focus { outline:2px solid var(--accent-soft); border-color:var(--accent); }
+  .editor p { margin:0 0 10px; }
+  .toolbar { display:flex; gap:6px; margin:6px 0; flex-wrap:wrap; }
+  .toolbar button { background:var(--panel); color:var(--ink); border:1px solid var(--line); padding:4px 10px; font-size:12.5px; margin:0; border-radius:8px; }
+  .footnote { font-size:12px; color:var(--muted); background:var(--line-soft); border-radius:8px; padding:8px 12px; margin-top:6px; }
+  .wizard-nav { display:flex; justify-content:space-between; margin-top:18px; align-items:center; }
+  .toast { position:fixed; bottom:22px; left:50%; transform:translateX(-50%); background:var(--ink); color:#fff; padding:10px 18px; border-radius:999px; font-size:13px; z-index:50; box-shadow:var(--shadow); opacity:0; transition:opacity .2s; pointer-events:none; }
+  .toast.show { opacity:1; }
 </style>
 
 <div id="progressBar"></div>
@@ -176,24 +235,40 @@
       <span class="who" id="adminEmail"><?= adminEmail ?></span>
       <span class="spacer"></span>
       <span class="chip" id="campaignChip" style="display:none"></span>
-      <span class="chip" id="killSwitchState"><span class="dot"></span>checking…</span>
-      <button id="btnToggleKill" class="secondary tiny">toggle</button>
+      <span class="chip" id="issueChip" style="display:none"></span>
+      <button id="btnSampleToggle" class="secondary tiny" style="display:none">Preview with sample data</button>
     </div>
     <nav>
-      <button data-tab="send" class="active">Send</button>
-      <button data-tab="compose">1 · Compose</button>
-      <button data-tab="audience">2 · Audience</button>
-      <button data-tab="launch">3 · Launch</button>
-      <button data-tab="results">Results</button>
-      <button data-tab="health">Health</button>
-      <button data-tab="access">Access</button>
-      <button data-tab="ops">Operations</button>
+      <button data-tab="home" class="active">Home</button>
+      <button data-tab="new">New campaign</button>
+      <button data-tab="campaigns">Campaigns</button>
+      <button data-tab="lists">Lists</button>
+      <button data-tab="admin" id="navAdmin">Admin</button>
     </nav>
   </div>
+  <div id="killBanner" class="banner bad" style="display:none">All sending is stopped for everyone. <button class="linkish" id="btnGoKill" style="color:inherit">Open the kill switch</button></div>
+  <div id="sampleBanner" class="banner sample" style="display:none">SAMPLE DATA — not real. Nothing you click here changes anything.</div>
 </header>
 
 <div class="wrap">
-  <div class="tab active" id="tab-send"><?!= include_('ui/Send') ?></div>
+  <div id="adminBar" class="pill-bar" style="display:none">
+    <button data-view="adminAlerts">Alerts</button>
+    <button data-view="access">Senders &amp; access</button>
+    <button data-view="health">Diagnostics</button>
+    <button data-view="ops">Settings &amp; tools</button>
+    <button data-view="adminKill">Kill switch</button>
+    <span class="gap"></span>
+    <button data-view="compose">Old: Compose</button>
+    <button data-view="audience">Old: Audience</button>
+    <button data-view="launch">Old: Launch</button>
+    <button data-view="results">Old: Results</button>
+  </div>
+  <div class="tab active" id="tab-home"><?!= include_('ui/Home') ?></div>
+  <div class="tab" id="tab-new"><?!= include_('ui/NewCampaign') ?></div>
+  <div class="tab" id="tab-campaigns"><?!= include_('ui/Campaigns') ?></div>
+  <div class="tab" id="tab-lists"><?!= include_('ui/Lists') ?></div>
+  <div class="tab" id="tab-adminAlerts"><?!= include_('ui/AdminAlerts') ?></div>
+  <div class="tab" id="tab-adminKill"><?!= include_('ui/AdminKill') ?></div>
   <div class="tab" id="tab-compose"><?!= include_('ui/Compose') ?></div>
   <div class="tab" id="tab-audience"><?!= include_('ui/Audience') ?></div>
   <div class="tab" id="tab-launch"><?!= include_('ui/Launch') ?></div>
@@ -269,21 +344,41 @@
   const oldSetMsg = setMsg;
   setMsg = function (id, text, cls) { hideBar(); oldSetMsg(id, text, cls); };
 
-  // ── tabs ──────────────────────────────────────────────────────
+  // ── views ───────────────────────────────────────────────────
+  // Everyone sees Home / New campaign / Campaigns / Lists. Admin is one entry with its own bar; the old
+  // tabs (Compose, Audience, Launch, Results …) are still here, under Admin, until the new flow has
+  // earned the right to replace them. Hiding a view is presentation only — every server function checks who is calling.
+  const ADMIN_VIEWS = ['adminAlerts', 'access', 'health', 'ops', 'adminKill', 'compose', 'audience', 'launch', 'results'];
+  const VIEW_HOOKS = {
+    health: function () { refreshHealth(); refreshIncidents(); },
+    launch: function () { refreshReadiness(); },
+    access: function () { refreshGrants(); },
+  };
+  window.VIEW_ENTER = window.VIEW_ENTER || {};
+  window.showView = function (view, navKey) {
+    const nav = navKey || (ADMIN_VIEWS.indexOf(view) !== -1 ? 'admin' : view);
+    document.querySelectorAll('nav button').forEach(function (x) { x.classList.toggle('active', x.dataset.tab === nav); });
+    document.querySelectorAll('.tab').forEach(function (x) { x.classList.remove('active'); });
+    $('tab-' + view).classList.add('active');
+    const inAdmin = ADMIN_VIEWS.indexOf(view) !== -1;
+    $('adminBar').style.display = inAdmin ? '' : 'none';
+    document.querySelectorAll('#adminBar button').forEach(function (x) { x.classList.toggle('active', x.dataset.view === view); });
+    if (VIEW_HOOKS[view]) VIEW_HOOKS[view]();
+    if (window.VIEW_ENTER[view]) window.VIEW_ENTER[view]();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   document.querySelectorAll('nav button').forEach(function (b) {
-    b.onclick = function () {
-      document.querySelectorAll('nav button').forEach(function (x) { x.classList.remove('active'); });
-      document.querySelectorAll('.tab').forEach(function (x) { x.classList.remove('active'); });
-      b.classList.add('active');
-      $('tab-' + b.dataset.tab).classList.add('active');
-      if (b.dataset.tab === 'health') { refreshHealth(); refreshIncidents(); }
-      if (b.dataset.tab === 'launch') refreshReadiness();
-      if (b.dataset.tab === 'send' && window.refreshSendTab) window.refreshSendTab();
-      if (b.dataset.tab === 'access') refreshGrants();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    };
+    b.onclick = function () { window.showView(b.dataset.tab === 'admin' ? 'adminAlerts' : b.dataset.tab); };
   });
-
+  document.querySelectorAll('#adminBar button').forEach(function (b) {
+    b.onclick = function () { window.showView(b.dataset.view); };
+  });
+  $('btnGoKill').onclick = function () { window.showView('adminKill'); };
+  window.applyRole = function (role) {
+    const admin = role === 'admin';
+    $('navAdmin').style.display = admin ? '' : 'none';
+    $('btnSampleToggle').style.display = admin ? '' : 'none';
+  };
   // ── config ────────────────────────────────────────────────────
   function row2(k, v) { return '<tr><th style="width:170px">' + esc(k) + '</th><td style="white-space:normal">' + esc(v) + '</td></tr>'; }
 
@@ -1409,22 +1504,28 @@
   };
 
   // ── shared chrome ─────────────────────────────────────────────
+  let killOn = false;
   function applyKillSwitch(on) {
+    killOn = !!on;
     const el = $('killSwitchState');
-    el.innerHTML = '<span class="dot"></span>' + (on ? 'kill switch ON' : 'sending enabled');
+    el.innerHTML = '<span class="dot"></span>' + (on ? 'Sending is STOPPED for everyone' : 'Sending is running normally');
     el.className = 'chip ' + (on ? 'bad' : 'good');
+    $('btnToggleKill').textContent = on ? 'Resume sending for everyone' : 'Stop all sending now';
+    $('killTypeRow').style.display = on ? 'none' : '';
+    $('killBanner').style.display = on ? '' : 'none';
   }
   function refreshKillSwitch() {
     google.script.run.withSuccessHandler(function (on) { hideBar(); applyKillSwitch(on); })
       .withFailureHandler(hideBar).getKillSwitchStatus();
   }
   $('btnToggleKill').onclick = function () {
-    const on = $('killSwitchState').textContent.indexOf('ON') !== -1;
-    if (!on && !confirm('Stop every sender? Nothing will send until this is turned back on.')) return;
-    google.script.run.withSuccessHandler(function (v) { hideBar(); applyKillSwitch(v); })
-      .withFailureHandler(hideBar).setKillSwitch(!on);
+    if (!killOn) {
+      // Stopping everyone is one click away from a mistake, so it takes a typed word.
+      if ($('killConfirm').value.trim().toUpperCase() !== 'STOP') { setMsg('killMsg', 'Type STOP in the box to confirm.', 'bad'); return; }
+    } else if (!confirm('Resume sending for everyone? Anything scheduled will go out in its normal window.')) return;
+    google.script.run.withSuccessHandler(function (v) { hideBar(); $('killConfirm').value = ''; setMsg('killMsg', ''); applyKillSwitch(v); })
+      .withFailureHandler(fail('killMsg')).setKillSwitch(!killOn);
   };
-
   function applyCampaignList(cs) {
     $('campaignList').innerHTML = cs.length ? cs.map(function (c) {
       const sel = c.id === currentCampaignId;
@@ -1448,10 +1549,12 @@
     applyClientConfig(boot.config);
     applyKillSwitch(boot.killSwitch);
     applyCampaignList(boot.campaigns);
+    window.applyRole(boot.role);
   }).withFailureHandler(function (err) {
     hideBar();
     $('campaignList').innerHTML = '<div class="msg bad">Failed to load: ' + esc(clean(err.message)) + '</div>';
   }).getBootstrap();
   refreshReadiness();
 </script>
-<?!= include_('ui/SendScript') ?>
+<?!= include_('ui/UiKit') ?>
+<?!= include_('ui/Samples') ?>

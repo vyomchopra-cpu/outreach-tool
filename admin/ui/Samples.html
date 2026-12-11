@@ -1,0 +1,124 @@
+<script>
+  /*
+    SAMPLE DATA — fixtures for reviewing every state of the Home and Campaigns screens without a live campaign.
+
+    They never touch the server: in sample mode no call is made, no action does anything (ui.sampleGuard), and a
+    permanent banner says so. They have EXACTLY the shape getHomeModel returns (a QA check compares the two, so
+    the samples cannot drift from the real thing), and every name, address and number is made up.
+  */
+  window.SAMPLE = { on: false, key: 'agentdead' };
+  window.SAMPLE_STATES = [
+    ['empty', 'First use — nothing yet'],
+    ['healthy', 'All campaigns healthy'],
+    ['midsend', 'One campaign mid-send'],
+    ['halted', 'One campaign halted on bounces'],
+    ['agentdead', 'An exec\'s sending app has died'],
+    ['big', 'A 2,000-person list'],
+  ];
+
+  window.sampleModel = function (key) {
+    const now = new Date();
+    const iso = function (d) { return d.toISOString(); };
+    const ago = function (h) { return iso(new Date(now.getTime() - h * 3600000)); };
+    const bizday = function (n) {
+      const d = new Date(now); let left = n;
+      while (left > 0) { d.setDate(d.getDate() + 1); if (d.getDay() !== 0 && d.getDay() !== 6) left--; }
+      return d.toISOString().slice(0, 10);
+    };
+    const tomorrow = bizday(1);
+    const yesterday = new Date(now.getTime() - 864e5).toISOString().slice(0, 10);
+    const FIXES = {
+      agent_dead: [{ id: 'restart_link', label: 'Send restart link' }, { id: 'assign', label: 'Assign' }],
+      needs_release: [{ id: 'release', label: 'Release the rest' }, { id: 'stop', label: 'Stop campaign' }],
+      optout_check_overdue: [{ id: 'optouts_checked', label: 'I checked — nothing new' }, { id: 'optouts_paste', label: 'Paste opt-outs' }],
+      // Sample-only: the design for a campaign that halted on bounces. The live button set depends on per-campaign halting (not built yet).
+      bounce_halt: [{ id: 'clean_resume', label: 'Clean & resume' }, { id: 'stop', label: 'Stop campaign' }, { id: 'assign', label: 'Assign' }],
+    };
+    const metric = {
+      off: { replies: { state: 'unavailable', why: 'Replies can\'t be seen yet' }, bounces: { state: 'unavailable', why: 'Bounces can\'t be seen yet', limit: 3 }, meetings: { state: 'manual', count: 0, why: 'Logged by hand' } },
+      on: function (sent, replied, bounced, meetings) {
+        const pct = function (n) { return sent ? Math.round((n / sent) * 1000) / 10 : 0; };
+        return { replies: { state: 'measured', count: replied, of: sent, pct: pct(replied) },
+          bounces: { state: 'measured', count: bounced, of: sent, pct: pct(bounced), limit: 3, over: pct(bounced) > 3 },
+          meetings: { state: 'manual', count: meetings, why: 'Logged by hand' } };
+      },
+    };
+    const camp = function (o) {
+      return Object.assign({ id: 'c' + Math.random().toString(16).slice(2, 8), note: '', requester: 'mimi.ralph@moveinsync.com', runner: 'vyom.chopra@moveinsync.com',
+        senders: ['asha.rao@moveinsync.com'], problemCount: 0, problem: false, active: false, finishesOn: '' }, o);
+    };
+    const issue = function (o) {
+      const hours = o.hoursOpen;
+      return Object.assign({ id: 'i' + Math.random().toString(16).slice(2, 8), campaignId: '', campaignName: '', senderEmail: '', assignedTo: '', due: '', overdue: false, note: '',
+        openedAt: ago(hours), score: Math.round(o.people * (1 + hours) * (o.severity === 'critical' ? 10 : 1)), fixes: FIXES[o.kind] || [{ id: 'assign', label: 'Assign' }] }, o);
+    };
+    const caps = function (on) {
+      return { replyDetection: on, bounceDetection: on, verification: on, singleTouchOnly: true };
+    };
+    const notices = function (c) {
+      const n = [];
+      if (!c.replyDetection) n.push('We can\'t see replies or bounces yet, so those numbers show as "not measurable" rather than zero. Check each sender\'s inbox for replies.');
+      n.push('Campaigns send one email per person for now. We can\'t yet tell who has replied, and following up on someone who already answered isn\'t acceptable. Follow-ups switch on once reply detection is live.');
+      if (!c.verification) n.push('Addresses are not being verified before sending, so some may bounce. Adding a Reoon key turns this on.');
+      return n;
+    };
+    const finish = function (issues, camps) {
+      const active = camps.filter(function (c) { return c.active; });
+      const f = active.map(function (c) { return c.finishesOn; }).filter(Boolean).sort().pop() || '';
+      const crit = issues.filter(function (i) { return i.severity === 'critical'; }).length;
+      return { open: issues.length, critical: crit, sending: active.length, finishesOn: f,
+        line: issues.length ? issues.length + (issues.length === 1 ? ' thing needs' : ' things need') + ' you' : (camps.length ? 'Nothing needs you' : 'No campaigns yet') };
+    };
+    const base = function (state, issues, camps, c, senders) {
+      issues.sort(function (a, b) { return b.score - a.score; });
+      return { generatedAt: iso(now), state: state, verdict: finish(issues, camps), issues: issues, campaigns: camps, senders: senders || { ready: 1, total: 1 },
+        capabilities: c, notices: notices(c) };
+    };
+
+    if (key === 'empty') return base('empty', [], [], caps(false), { ready: 1, total: 1 });
+
+    if (key === 'healthy') {
+      const camps = [
+        camp({ name: 'India enterprise — Q1 outreach', status: 'running', statusLabel: 'Sending', people: 600, sent: 348, left: 252, finishesOn: bizday(6), active: true, metrics: metric.on(348, 10, 3, 2), senders: ['asha.rao@moveinsync.com', 'dev.menon@moveinsync.com'] }),
+        camp({ name: 'Q4 customer webinar invite', status: 'completed', statusLabel: 'Finished', people: 412, sent: 412, left: 0, finishesOn: '', metrics: metric.on(412, 18, 3, 5), requester: 'swati.nair@moveinsync.com' }),
+        camp({ name: 'GCC reactivation', status: 'completed', statusLabel: 'Finished', people: 220, sent: 220, left: 0, finishesOn: '', metrics: metric.on(220, 6, 1, 1) }),
+      ];
+      return base('healthy', [], camps, caps(true), { ready: 3, total: 3 });
+    }
+
+    if (key === 'midsend') {
+      const camps = [camp({ name: 'India enterprise — Q1 outreach', status: 'running', statusLabel: 'Sending', people: 600, sent: 212, left: 388, finishesOn: bizday(9), active: true, metrics: metric.off, senders: ['asha.rao@moveinsync.com', 'dev.menon@moveinsync.com'] })];
+      return base('healthy', [], camps, caps(false), { ready: 2, total: 2 });
+    }
+
+    if (key === 'halted') {
+      const c = camp({ name: 'India enterprise — Q1 outreach', status: 'halted', statusLabel: 'Halted', note: 'Stopped because 3.4% of emails bounced — over the 3% limit.', people: 500, sent: 500, left: 0, active: false,
+        metrics: metric.on(500, 7, 17, 0), problemCount: 1, problem: true });
+      const issues = [issue({ kind: 'bounce_halt', severity: 'critical', people: 500, hoursOpen: 2.1, campaignName: c.name,
+        summary: '"' + c.name + '" halted: 17 of 500 emails bounced (3.4%)',
+        detail: 'Bad addresses include cfo@oldco.example, ops@closed-down.example, and 15 more. Clean the list and resume, or stop it.' })];
+      return base('problems', issues, [c], caps(true));
+    }
+
+    if (key === 'agentdead') {
+      const c = camp({ name: 'India enterprise — Q1 outreach', status: 'running', statusLabel: 'Sending', people: 600, sent: 212, left: 388, finishesOn: bizday(9), active: true, metrics: metric.off,
+        senders: ['asha.rao@moveinsync.com', 'dev.menon@moveinsync.com'], problemCount: 2, problem: true });
+      const issues = [
+        issue({ kind: 'agent_dead', severity: 'critical', people: 37, hoursOpen: 3.2, senderEmail: 'asha.rao@moveinsync.com', campaignName: c.name, assignedTo: 'vyom.chopra@moveinsync.com', due: tomorrow,
+          summary: 'Sending is stuck on Asha Rao — 37 emails waiting',
+          detail: 'Asha Rao\'s sending app has not checked in since 11:42 IST. They need to open their restart link once.' }),
+        issue({ kind: 'optout_check_overdue', severity: 'warn', people: 41, hoursOpen: 30, senderEmail: 'dev.menon@moveinsync.com', campaignName: c.name,
+          summary: 'Opt-out check overdue for Dev Menon',
+          detail: 'Last checked 30 hours ago. We cannot see replies automatically, so someone must look for "stop" replies in Dev Menon\'s inbox.' }),
+      ];
+      return base('problems', issues, [c], caps(false), { ready: 1, total: 2 });
+    }
+
+    // big
+    const c = camp({ name: 'Enterprise reactivation — 2,000 people', status: 'running', statusLabel: 'Sending', people: 2000, sent: 340, left: 1660, finishesOn: bizday(17), active: true, metrics: metric.off,
+      senders: ['asha.rao@moveinsync.com', 'dev.menon@moveinsync.com', 'priya.s@moveinsync.com', 'karan.v@moveinsync.com', 'neha.j@moveinsync.com'], problemCount: 1, problem: true });
+    const issues = [issue({ kind: 'optout_check_overdue', severity: 'warn', people: 90, hoursOpen: 26, senderEmail: 'priya.s@moveinsync.com', campaignName: c.name, due: yesterday, assignedTo: 'swati.nair@moveinsync.com', overdue: true,
+      summary: 'Opt-out check overdue for Priya S', detail: 'Last checked 26 hours ago. Check Priya S\'s inbox for "stop" replies.' })];
+    return base('problems', issues, [c], caps(false), { ready: 5, total: 5 });
+  };
+</script>

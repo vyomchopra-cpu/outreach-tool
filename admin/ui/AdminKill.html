@@ -1,0 +1,14 @@
+<div class="view-head">
+  <h1 class="view-title">Stop all sending, for everyone</h1>
+  <div class="view-sub">Use this only if something is badly wrong. Nothing sends for anyone until it is turned back on.</div>
+</div>
+<div class="surface peach" style="margin-top:18px">
+  <div style="margin-bottom:12px"><span class="chip" id="killSwitchState"><span class="dot"></span>checking…</span></div>
+  <div class="hint">What it does: every sender's app stops picking up emails, in every campaign. Emails already scheduled wait; they go out in their normal window once you resume. It does not delete anything.</div>
+  <div id="killTypeRow" style="margin-top:14px">
+    <label>To stop everything, type <strong>STOP</strong> here</label>
+    <input type="text" id="killConfirm" placeholder="STOP" style="max-width:200px" autocomplete="off">
+  </div>
+  <button id="btnToggleKill" style="margin-top:12px">Stop all sending now</button>
+  <div id="killMsg" class="msg"></div>
+</div>

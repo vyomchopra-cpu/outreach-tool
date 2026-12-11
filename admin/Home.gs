@@ -88,7 +88,9 @@ function buildHomeModel_(now) {
     return {
       id: i.id, kind: i.kind, severity: i.severity, summary: i.summary, detail: i.detail,
       people: Number(i.people) || 1, openedAt: i.opened_at, hoursOpen: Math.round(hoursOpen * 10) / 10,
-      score: Math.round((Number(i.people) || 1) * (1 + hoursOpen)),
+      // people affected x time open, with red problems weighted 10x: a stuck sender outranks a routine reminder
+      // unless the reminder is far bigger or far older. The weight is the only thing that makes "critical" mean something here.
+      score: Math.round((Number(i.people) || 1) * (1 + hoursOpen) * (i.severity === 'critical' ? 10 : 1)),
       campaignId: i.campaign_id || '', campaignName: campaign ? campaign.name : '', senderEmail: i.sender_email || '',
       assignedTo: i.assigned_to || '', due: i.due_date || '', overdue: !!i.due_date && String(i.due_date) < todayIso,
       note: i.note || '', fixes: issueFixes_(i.kind),

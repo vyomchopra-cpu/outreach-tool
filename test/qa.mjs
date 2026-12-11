@@ -1802,6 +1802,12 @@ check('home: problems are ranked by people affected x time open, and every numbe
   const m = app.call('buildHomeModel_', now);
   if (m.issues.map((i) => i.id).join() !== 'big-new,small-old,tie-crit,tie-warn') throw new Error('wrong order: ' + m.issues.map((i) => i.id + ':' + i.score).join(' '));
   if (m.verdict.open !== m.issues.length || m.verdict.open !== 4) throw new Error('the headline count disagrees with the list');
+  // red problems are weighted 10x: a small critical one outranks a medium amber one, but not a vastly bigger/older amber one
+  app.insert('Issues', [row('red-small', 'k5', 37, 3, 'critical'), row('amber-medium', 'k6', 100, 1), row('amber-huge', 'k7', 3000, 2)]);
+  const m2 = app.call('buildHomeModel_', now).issues.map((i) => i.id);
+  if (m2.indexOf('red-small') > m2.indexOf('amber-medium')) throw new Error('a stuck sender ranked below a routine amber item: ' + m2.join());
+  if (m2.indexOf('red-small') > m2.indexOf('big-new')) throw new Error('a small red problem should outrank a medium amber one: ' + m2.join());
+  if (m2.indexOf('amber-huge') > m2.indexOf('red-small')) throw new Error('a vastly larger amber problem should still outrank a small red one: ' + m2.join());
   if (m.senders.ready !== 2 || m.senders.total !== 2) throw new Error('sender count: ' + JSON.stringify(m.senders));
 });
 check('home: replies and bounces are never shown as zero when they cannot be seen; meetings are marked as logged by hand', () => {
@@ -2457,6 +2463,40 @@ check('Signals scanning never requests a body/snippet field from the Gmail API',
   if (/snippet|format=full|format=raw/.test(src))
     throw new Error('agent/Signals.gs requests more than metadata — Tier B violation');
   if (!/format=metadata/.test(src)) throw new Error('expected an explicit format=metadata request');
+});
+
+check('every admin UI partial\'s script parses (a syntax error in one view blanks that whole screen)', () => {
+  const bad = [];
+  readdirSync('admin/ui').filter((f) => f.endsWith('.html')).forEach((f) => {
+    const html = readFileSync(`admin/ui/${f}`, 'utf8').replace(/<\?[\s\S]*?\?>/g, '');
+    (html.match(/<script>[\s\S]*?<\/script>/g) || []).forEach((block) => {
+      try { new Function(block.replace(/^<script>|<\/script>$/g, '')); } catch (e) { bad.push(f + ': ' + e.message); }
+    });
+  });
+  if (bad.length) throw new Error(bad.join('; '));
+});
+
+check('sample states have exactly the shape the live Home model has, so they cannot drift from the real screen', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com', { last_heartbeat: w.hoursAgo(3) })]);
+  app.insert('Campaigns', [w.camp('c1')]);
+  app.insert('Queue', w.queued('c1', 'asha@moveinsync.com', 5, w.hoursAgo(1)));
+  app.call('runIssueCheck_', now);
+  const real = app.call('buildHomeModel_', now);
+  if (!real.issues.length || !real.campaigns.length) throw new Error('the reference model needs an issue and a campaign to compare against');
+  const win = { SAMPLE: {} };
+  vm.runInContext(readFileSync('admin/ui/Samples.html', 'utf8').replace(/<\/?script>/g, ''), vm.createContext({ window: win }));
+  const keys = (o) => Object.keys(o).sort().join();
+  const problems = [];
+  win.SAMPLE_STATES.forEach(([key]) => {
+    const s = win.sampleModel(key);
+    const cmp = (label, a, b) => { if (keys(a) !== keys(b)) problems.push(`${key}.${label}: ${keys(a)} != ${keys(b)}`); };
+    cmp('model', s, real); cmp('verdict', s.verdict, real.verdict); cmp('capabilities', s.capabilities, real.capabilities); cmp('senders', s.senders, real.senders);
+    s.issues.forEach((i) => cmp('issue', i, real.issues[0]));
+    s.campaigns.forEach((c) => { cmp('campaign', c, real.campaigns[0]); cmp('metrics', c.metrics, real.campaigns[0].metrics); });
+  });
+  if (problems.length) throw new Error(problems.join('\n'));
 });
 
 console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);
