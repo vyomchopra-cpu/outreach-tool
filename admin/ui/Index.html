@@ -641,7 +641,9 @@
     setMsg('reoonStatus', 'Checking against Reoon — this can take a moment for a large list…');
     google.script.run.withSuccessHandler(function (r) {
       if (r.checked === 0) { setMsg('reoonStatus', 'Nothing new to check — either no recipients yet, or all already verified.', ''); return; }
-      setMsg('reoonStatus', 'Checked ' + r.checked + '.', 'good');
+      setMsg('reoonStatus', r.remaining > 0
+        ? 'Checked ' + r.checked + ' — ' + r.remaining + ' left. Press the button again to carry on; progress is saved.'
+        : 'Checked ' + r.checked + '.', 'good');
       const badBuckets = ['invalid', 'disposable', 'error_parse'].filter(function (b) { return r.buckets[b]; });
       $('reoonResults').innerHTML = '<table class="mini">'
         + Object.keys(r.buckets).map(function (b) {

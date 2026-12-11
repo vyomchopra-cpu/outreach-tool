@@ -10,7 +10,7 @@
  * that sender already has queued for this campaign (so canary -> release
  * doesn't restart day/slot numbering from zero).
  */
-function scheduleForSender_(campaign, senderEmail, recipients) {
+function planForSender_(campaign, senderEmail, recipients, queuedForCampaign) {
   // senderState_ also covers an expired delegation window. Scheduling against a
   // lapsed one queued jobs the agent would then refuse on every poll.
   const senderRow = findRow_('Senders', senderEmail);
@@ -19,14 +19,9 @@ function scheduleForSender_(campaign, senderEmail, recipients) {
     throw new Error('Sender ' + senderEmail + ' cannot send — ' + state.reason
       + (state.exists ? '' : ' — see docs/BUILD_ORDER.md Stage 4'));
   }
-
-  const alreadyQueued = readRows_('Queue', function (q) {
-    return q.campaign_id === campaign.id && q.sender_email === senderEmail;
-  }).length;
-
+  const alreadyQueued = queuedForCampaign.filter(function (q) { return q.sender_email === senderEmail; }).length;
   const windowMinutes = (SEND_WINDOW.endHour - SEND_WINDOW.startHour) * 60;
   const interval = campaign.interval_minutes ? Number(campaign.interval_minutes) : null;
-
   const capLookup = function (dayOffset) {
     const day = businessDayOffset_(new Date(), dayOffset);
     const cap = capForSenderToday_(senderRow.ramp_start_date, day, DAILY_CAP_RAMP, senderRow.daily_cap_override || null);
@@ -34,7 +29,6 @@ function scheduleForSender_(campaign, senderEmail, recipients) {
     // 8-hour window physically holds 9 sends, however high the cap is.
     return interval ? Math.min(cap, slotsPerWindow_(interval, windowMinutes)) : cap;
   };
-
   /**
    * Interval mode anchors on "now" for today only, so a campaign launched
    * mid-window starts immediately rather than at slots already in the past.
@@ -45,9 +39,8 @@ function scheduleForSender_(campaign, senderEmail, recipients) {
     const nowLocal = localMinutes_(new Date(), timeZone, formatInZoneViaUtilities_);
     return Math.max(0, nowLocal - SEND_WINDOW.startHour * 60);
   };
-
+  const queueRows = [];
   let lastDue = null;
-
   recipients.forEach(function (recipient, idx) {
     const globalIndex = alreadyQueued + idx;
     const slot = scheduleSlotForIndex_(globalIndex, capLookup);
@@ -60,8 +53,7 @@ function scheduleForSender_(campaign, senderEmail, recipients) {
       ? fixedIntervalMinutes_(slot.slotIndex, interval, anchorFor_(slot.dayOffset, timeZone))
       : jitteredSlotMinutes_(slot.slotIndex, windowMinutes, slot.capThatDay, 0.4);
     const dueAt = dueAtUtcForSlot_(sendDate, SEND_WINDOW.startHour, minuteOffset, timeZone, formatInZoneViaUtilities_);
-
-    appendRow_('Queue', {
+    queueRows.push({
       id: recipient.id + '-q',
       campaign_id: campaign.id,
       recipient_id: recipient.id,
@@ -74,26 +66,45 @@ function scheduleForSender_(campaign, senderEmail, recipients) {
       sent_at: '',
       error: '',
     });
-    updateRow_('Recipients', recipient.id, { status: 'scheduled' });
     lastDue = dueAt;
   });
-
-  return lastDue;
+  return { queueRows: queueRows, lastDue: lastDue };
 }
-
+/**
+ * Schedules recipients across their assigned senders: plan everything in
+ * memory, THEN write once.
+ *
+ * It used to append a Queue row and update the recipient one person at a time —
+ * about 1-2 s each, so a 1,500-person list could not finish inside Apps Script's
+ * six-minute limit, and a crash between the two writes left a pending Queue row
+ * for a recipient still marked queued (a retry then wrote a duplicate Queue id).
+ * Planning first also means a sender who cannot send fails the whole launch
+ * before anything is written, instead of leaving earlier senders half-scheduled.
+ * The Queue write skips ids already present, so re-running is harmless.
+ */
 function scheduleRecipients_(campaign, recipients) {
   const bySender = {};
   recipients.forEach(function (r) {
     (bySender[r.assigned_sender] = bySender[r.assigned_sender] || []).push(r);
   });
+  const queuedForCampaign = readRows_('Queue', function (q) { return q.campaign_id === campaign.id; });
+  const queueRows = [];
+  const recipientPatches = {};
   let latest = null;
   Object.keys(bySender).forEach(function (senderEmail) {
-    const due = scheduleForSender_(campaign, senderEmail, bySender[senderEmail]);
-    if (due && (!latest || due > latest)) latest = due;
+    const plan = planForSender_(campaign, senderEmail, bySender[senderEmail], queuedForCampaign);
+    plan.queueRows.forEach(function (q) {
+      queueRows.push(q);
+      recipientPatches[q.recipient_id] = { status: 'scheduled' };
+    });
+    if (plan.lastDue && (!latest || plan.lastDue > latest)) latest = plan.lastDue;
+  });
+  withLock_(function () {
+    appendRows_('Queue', queueRows, { skipExistingBy: 'id' });
+    updateRows_('Recipients', recipientPatches);
   });
   return latest;
 }
-
 function assertLaunchGatesClear_(campaign) {
   // Only a campaign that has been through preflight and a seed pass may launch.
   // Without this a halted or already-running campaign could be re-launched.

@@ -1310,6 +1310,113 @@ check('the fake store is faithful where it matters: the script lock is not re-en
   try { app.call('withLock_', () => app.call('withLock_', () => 1)); } catch (e) { threw = /store lock/.test(e.message); }
   if (!threw) throw new Error('nested withLock_ succeeded — the fake no longer models a non-re-entrant lock');
 });
+// Seeds a fake Sheet with one active, approved sender and an empty campaign, ready to import into.
+function seededCampaign_(senders) {
+  const app = createFakeApps();
+  app.bootstrap();
+  const pool = senders || ['vyom.chopra@moveinsync.com'];
+  const now = new Date();
+  pool.forEach((email, i) => {
+    app.insert('Senders', [{ email, display_name: 'S' + i, status: 'active', ramp_start_date: new Date(Date.now() - 30 * 864e5),
+      timezone: 'Asia/Kolkata', last_heartbeat: now, sends_expire_at: '' }]);
+    app.insert('Delegations', [{ id: 'dg' + i, requested_by: pool[0], delegator_email: email, status: 'approved',
+      approval_mode: 'blanket', days_requested: 14, days_approved: 14 }]);
+  });
+  app.insert('Campaigns', [{ id: 'c1', name: 'T', status: 'draft', subject: 'Hi {{firstName}}', preheader: 'x',
+    body_source: '<p>Hi {{firstName}},</p><p>Write to {{unsubscribe}} to stop.</p>', sender_pool: pool.join(','),
+    tz_mode: 'sender', send_window: '9:00-17:00', created_by: pool[0], created_at: now }]);
+  return app;
+}
+const bigCsv_ = (n) => 'Email,First Name,Company Name,Job Title\n'
+  + Array.from({ length: n }, (_, i) => `person${i}@example.com,P${i},Co${i},Head of Ops`).join('\n');
+
+check('import: standard column names are understood, suppressed/duplicate/invalid rows are rejected, custom fields survive', () => {
+  const app = seededCampaign_();
+  app.insert('Suppression', [{ email: 'gone@example.com', reason: 'unsubscribe', source: 't', added_at: new Date() }]);
+  const csv = 'Email,First Name,Company Name,Job Title,Region\n'
+    + 'ok@example.com,Asha,Acme,CTO,South\n'
+    + 'OK@example.com,Dup,Acme,CTO,South\n'
+    + 'gone@example.com,Gone,Acme,CTO,South\n'
+    + 'not-an-email,Bad,Acme,CTO,South\n';
+  const r = app.call('importRecipientsCsv', 'c1', csv);
+  if (r.imported !== 1 || r.duplicates !== 1 || r.suppressed !== 1 || r.invalid !== 1)
+    throw new Error('wrong counts: ' + JSON.stringify(r));
+  const row = app.rows('Recipients')[0];
+  if (row.first_name !== 'Asha' || row.company !== 'Acme' || row.title !== 'CTO') throw new Error('aliased columns were not mapped: ' + JSON.stringify(row));
+  if (row.custom.Region !== 'South') throw new Error('a custom column did not survive: ' + JSON.stringify(row.custom));
+  if (row.assigned_sender !== 'vyom.chopra@moveinsync.com') throw new Error('sender not assigned');
+});
+check('scale: importing and scheduling 1,500 people costs a fixed handful of Sheet operations, not one set per person', () => {
+  const app = seededCampaign_(['a@moveinsync.com', 'b@moveinsync.com', 'c@moveinsync.com', 'd@moveinsync.com']);
+  app.resetStats();
+  const r = app.call('importRecipientsCsv', 'c1', bigCsv_(1500));
+  if (r.imported !== 1500) throw new Error('imported ' + r.imported + ' of 1500: ' + JSON.stringify(r.invalidRows.slice(0, 2)));
+  const imp = { ...app.stats };
+  // Per-row cost would be >= 1,500 appends. Allow a generous constant.
+  if (imp.appends > 20 || imp.reads > 40 || imp.writes > 20 || imp.opens > 60 || imp.locks > 5)
+    throw new Error('import cost grew with list size: ' + JSON.stringify({ ...imp, mail: undefined }));
+  // sticky assignment spreads people over all four senders
+  const per = {};
+  app.rows('Recipients').forEach((x) => { per[x.assigned_sender] = (per[x.assigned_sender] || 0) + 1; });
+  if (Object.keys(per).length !== 4 || Math.min(...Object.values(per)) < 200)
+    throw new Error('list was not spread across the four senders: ' + JSON.stringify(per));
+
+  app.insert('Campaigns', []); // no-op, keeps symmetry
+  const c = app.rows('Campaigns')[0];
+  app.call('updateRow_', 'Campaigns', 'c1', { status: 'preflight_passed', seed_passed_at: new Date() });
+  app.resetStats();
+  app.call('launchCampaignCanary', 'c1');
+  app.call('releaseCanary', 'c1');
+  const s = app.stats;
+  if (s.appends > 20 || s.writes > 40 || s.reads > 80 || s.opens > 120 || s.locks > 20)
+    throw new Error('scheduling cost grew with list size: ' + JSON.stringify({ ...s, mail: undefined }));
+  const q = app.rows('Queue');
+  if (q.length !== 1500 || new Set(q.map((x) => x.id)).size !== 1500) throw new Error('Queue should hold 1500 unique rows, has ' + q.length);
+  if (app.rows('Recipients').some((x) => x.status !== 'scheduled')) throw new Error('not every recipient was marked scheduled');
+  const days = new Set(q.map((x) => x.due_at_utc.slice(0, 10))).size;
+  if (days < 15) throw new Error('1,500 people over 4 senders at <=20/day each should take about 19 business days, took ' + days);
+});
+check('scheduling is idempotent: running it again after a partial write adds no duplicate Queue rows', () => {
+  const app = seededCampaign_();
+  app.call('importRecipientsCsv', 'c1', bigCsv_(30));
+  app.call('updateRow_', 'Campaigns', 'c1', { status: 'preflight_passed', seed_passed_at: new Date() });
+  app.call('launchCampaignCanary', 'c1');
+  // Simulate a crash after the Queue write but before Recipients were updated: put them back to 'queued'.
+  const rec = app.rows('Recipients').filter((x) => x.status === 'scheduled');
+  rec.forEach((x) => app.call('updateRow_', 'Recipients', x.id, { status: 'queued' }));
+  app.call('updateRow_', 'Campaigns', 'c1', { status: 'preflight_passed' });
+  app.call('launchCampaignCanary', 'c1'); // picks the same first 5 again
+  const ids = app.rows('Queue').map((x) => x.id);
+  if (new Set(ids).size !== ids.length) throw new Error('duplicate Queue ids after a retry: ' + ids.join(','));
+});
+check('verification: 1,500 addresses are checked in batches with one write per chunk, and a second run carries on', () => {
+  const app = seededCampaign_();
+  app.call('importRecipientsCsv', 'c1', bigCsv_(300));
+  app.state.props.set('REOON_API_KEY', 'test-key');
+  // Reoon stand-in: even-numbered people are safe, the rest invalid.
+  app.sandbox.UrlFetchApp = {
+    fetchAll: (reqs) => reqs.map((r) => {
+      const n = Number(decodeURIComponent(r.url).match(/person(\d+)@/)[1]);
+      return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: n % 2 === 0 ? 'safe' : 'invalid' }) };
+    }),
+  };
+  app.resetStats();
+  const r = app.call('verifyRecipientsWithReoon', 'c1');
+  if (r.checked !== 300 || r.remaining !== 0) throw new Error('did not check everyone: ' + JSON.stringify(r));
+  if (r.buckets.safe !== 150 || r.buckets.invalid !== 150) throw new Error('wrong bucket counts: ' + JSON.stringify(r.buckets));
+  // 300 people = 4 chunks of 90: a handful of writes, not 300.
+  if (app.stats.writes > 12 || app.stats.locks > 12) throw new Error('verification wrote per person: ' + JSON.stringify({ ...app.stats, mail: undefined }));
+  const rec = app.rows('Recipients');
+  if (rec.some((x) => !x.verify_status)) throw new Error('some recipients have no verify_status');
+  // Nothing left, so a second run is a no-op rather than re-checking (and re-billing) everyone.
+  if (app.call('verifyRecipientsWithReoon', 'c1').checked !== 0) throw new Error('a second run re-checked people');
+  // And the explicit removal step is batched too.
+  app.resetStats();
+  const removed = app.call('removeUnverifiable', 'c1', ['invalid']);
+  if (removed.removed !== 150) throw new Error('removed ' + removed.removed);
+  if (app.stats.writes > 3) throw new Error('removal wrote per person');
+  if (app.rows('Recipients').filter((x) => x.status === 'failed').length !== 150) throw new Error('wrong recipients were removed');
+});
 check('every function in gateway/AgentApi.gs is sender-gated by requireSender_(), except the pre-registration paths', () => {
   // Two kinds of deliberate exception, both for the same structural reason:
   // there is no Senders row to check a secret against yet.
@@ -1618,7 +1725,7 @@ check('daily cap enforced server-side at poll time: pollDueJobs uses remainingCa
 check('suppressed email cannot be queued or sent, checked twice (import time + poll time)', () => {
   const importSrc = readFileSync('admin/Recipients.gs', 'utf8');
   const pollSrc = readFileSync('gateway/AgentApi.gs', 'utf8');
-  if (!/isSuppressed_\(/.test(importSrc)) throw new Error('importRecipientsCsv does not check suppression at import time');
+  if (!/suppressionSet_\(|isSuppressed_\(/.test(importSrc)) throw new Error('importRecipientsCsv does not check suppression at import time');
   if (!/isSuppressed_\(/.test(pollSrc)) throw new Error('pollDueJobs does not re-check suppression at send time');
 });
 

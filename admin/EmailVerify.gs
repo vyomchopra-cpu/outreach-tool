@@ -17,6 +17,8 @@
 
 const REOON_API_BASE = 'https://emailverifier.reoon.com/api/v1/verify';
 const REOON_BATCH_SIZE = 90; // stay well clear of Apps Script's per-request/UrlFetchApp limits
+/** Stop starting new chunks after this long, so a run never meets Apps Script's six-minute ceiling mid-write. */
+const REOON_TIME_BUDGET_MS = 4 * 60 * 1000;
 
 function reoonApiKey_() {
   // Script Properties over the shared constant — see shared/Config.gs for why
@@ -94,16 +96,25 @@ function verifyRecipientsWithReoon(campaignId) {
   const recipients = readRows_('Recipients', function (r) {
     return r.campaign_id === campaignId && r.status === 'queued' && !r.verify_status;
   });
-  if (recipients.length === 0) return { checked: 0, buckets: {} };
+  if (recipients.length === 0) return { checked: 0, buckets: {}, remaining: 0 };
 
+  // Resumable: a long list is verified across several runs. Each chunk's results
+  // are written (one write per chunk) before the next chunk is fetched, so
+  // progress survives hitting the time budget, and a second call carries on with
+  // whoever is still unverified. Writing per person cost a lock and a full-tab
+  // read each, which on its own would have passed six minutes at 1,500.
+  const startedAt = Date.now();
   const buckets = {};
+  let checked = 0;
   for (let i = 0; i < recipients.length; i += REOON_BATCH_SIZE) {
+    if (Date.now() - startedAt > REOON_TIME_BUDGET_MS) break;
     const chunk = recipients.slice(i, i + REOON_BATCH_SIZE);
     const requests = chunk.map(function (r) {
       return { url: reoonUrlFor_(r.email, apiKey), muteHttpExceptions: true };
     });
     const responses = UrlFetchApp.fetchAll(requests);
 
+    const patches = {};
     chunk.forEach(function (r, idx) {
       let bucket = 'unknown';
       try {
@@ -117,13 +128,15 @@ function verifyRecipientsWithReoon(campaignId) {
       } catch (e) {
         bucket = 'error_parse';
       }
-      updateRow_('Recipients', r.id, { verify_status: bucket });
+      patches[r.id] = { verify_status: bucket };
       buckets[bucket] = (buckets[bucket] || 0) + 1;
     });
+    withLock_(function () { updateRows_('Recipients', patches); });
+    checked += chunk.length;
   }
 
-  logEvent_(admin, 'admin_action', { campaignId: campaignId, detail: { action: 'reoon_verify', checked: recipients.length, buckets: buckets } });
-  return { checked: recipients.length, buckets: buckets };
+  logEvent_(admin, 'admin_action', { campaignId: campaignId, detail: { action: 'reoon_verify', checked: checked, buckets: buckets } });
+  return { checked: checked, buckets: buckets, remaining: recipients.length - checked };
 }
 
 /**
@@ -144,9 +157,11 @@ function removeUnverifiable(campaignId, buckets) {
   const recipients = readRows_('Recipients', function (r) {
     return r.campaign_id === campaignId && r.status === 'queued' && targets.has(r.verify_status);
   });
+  const patches = {};
   recipients.forEach(function (r) {
-    updateRow_('Recipients', r.id, { status: 'failed', status_reason: 'removed: Reoon verify_status=' + r.verify_status });
+    patches[r.id] = { status: 'failed', status_reason: 'removed: Reoon verify_status=' + r.verify_status };
   });
+  withLock_(function () { updateRows_('Recipients', patches); });
   logEvent_(admin, 'admin_action', { campaignId: campaignId, detail: { action: 'remove_unverifiable', buckets: buckets, count: recipients.length } });
   return { removed: recipients.length };
 }

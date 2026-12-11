@@ -46,3 +46,45 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function isValidEmail_(email) {
   return typeof email === 'string' && EMAIL_RE.test(email.trim());
 }
+
+/**
+ * Common spreadsheet headings -> the names the importer uses. People export
+ * "Email", "First Name", "Company Name", "Job Title"; the importer wanted exactly
+ * email / first_name / company / title, so a perfectly good list imported with
+ * every row "invalid". Matching ignores case, spaces and punctuation.
+ *
+ * Deliberately short. A looser list ("role", "account", "first") would silently
+ * remap a column someone meant as their own merge field.
+ */
+const CSV_HEADER_ALIASES = {
+  email: ['email', 'emailaddress', 'workemail', 'businessemail', 'emailid'],
+  first_name: ['firstname', 'givenname', 'fname'],
+  last_name: ['lastname', 'surname', 'familyname', 'lname'],
+  company: ['company', 'companyname', 'organization', 'organisation', 'accountname'],
+  title: ['title', 'jobtitle', 'designation'],
+  recipient_tz: ['recipienttz', 'recipienttimezone', 'timezone', 'tz'],
+};
+
+function canonicalCsvColumn_(header) {
+  const key = String(header || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const names = Object.keys(CSV_HEADER_ALIASES);
+  for (let i = 0; i < names.length; i++) {
+    if (CSV_HEADER_ALIASES[names[i]].indexOf(key) !== -1) return names[i];
+  }
+  return String(header || '').trim();
+}
+
+/**
+ * Adds the canonical names to a parsed row WITHOUT removing the original
+ * headings, so a campaign that already uses {{{Company Name}}} as a merge field
+ * keeps working. A canonical column the file already has is never overwritten.
+ */
+function normalizeCsvRow_(row) {
+  const out = {};
+  Object.keys(row).forEach(function (h) { out[h] = row[h]; });
+  Object.keys(row).forEach(function (h) {
+    const c = canonicalCsvColumn_(h);
+    if (c !== h && (out[c] === undefined || out[c] === '')) out[c] = row[h];
+  });
+  return out;
+}

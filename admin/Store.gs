@@ -183,6 +183,110 @@ function appendRow_(tabName, obj) {
 }
 
 /**
+ * Appends many rows in ONE write. appendRow_ costs a sheet open and a round trip
+ * per row, which put a 1,500-person import past Apps Script's six-minute limit.
+ *
+ * opts.skipExistingBy: a column name. Rows whose value is already in the tab —
+ * or repeats earlier in this batch — are skipped, which makes retrying after a
+ * mid-run failure idempotent instead of writing duplicate primary keys.
+ *
+ * Takes NO lock of its own, and must not be called from inside withLock_'s
+ * callback chain a second time: withLock_ is not re-entrant. A caller that does
+ * read-check-append wraps the whole thing in ONE withLock_ at the top level.
+ * Returns { appended, skipped }.
+ */
+function appendRows_(tabName, objs, opts) {
+  const o = opts || {};
+  if (!objs || objs.length === 0) return { appended: 0, skipped: 0 };
+  const sheet = sheet_(tabName);
+  const headers = SCHEMA[tabName];
+  let rows = objs;
+  let skipped = 0;
+  if (o.skipExistingBy) {
+    const col = headers.indexOf(o.skipExistingBy);
+    if (col === -1) throw new Error('appendRows_: ' + tabName + ' has no column ' + o.skipExistingBy);
+    const seen = {};
+    const lastRow = sheet.getLastRow();
+    if (lastRow >= 2) {
+      sheet.getRange(2, col + 1, lastRow - 1, 1).getValues().forEach(function (r) { seen[String(r[0])] = true; });
+    }
+    rows = objs.filter(function (obj) {
+      const key = String(obj[o.skipExistingBy]);
+      if (seen[key]) { skipped++; return false; }
+      seen[key] = true;
+      return true;
+    });
+  }
+  if (rows.length) {
+    const start = sheet.getLastRow() + 1;
+    sheet.getRange(start, 1, rows.length, headers.length)
+      .setValues(rows.map(function (obj) { return objToRow_(tabName, headers, obj); }));
+  }
+  return { appended: rows.length, skipped: skipped };
+}
+
+/**
+ * Patches many rows by primary key with ONE read and ONE write for the tab,
+ * where updateRow_ costs a lock plus a full-tab read per row (about 1-2 s each).
+ * patchesByKey: { '<primary key>': { column: value, ... }, ... }.
+ *
+ * Reads and rewrites only the span of columns the patches touch, across all
+ * rows. That is safe ONLY while every writer to this tab holds the script lock
+ * (updateRow_ and upsertRow_ do): a concurrent unlocked write to the same cells
+ * between this read and this write would be lost. updateRowAt_ does not lock,
+ * so do not use this on a tab the gateway writes that way (Queue). Recipients
+ * is fine. Caller holds the lock. Returns { updated, missing: [keys not found] }.
+ */
+function updateRows_(tabName, patchesByKey) {
+  const pk = PRIMARY_KEY[tabName];
+  if (!pk) throw new Error(tabName + ' has no primary key, so rows cannot be addressed by key');
+  const keys = Object.keys(patchesByKey || {});
+  if (keys.length === 0) return { updated: 0, missing: [] };
+  const sheet = sheet_(tabName);
+  const headers = SCHEMA[tabName];
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return { updated: 0, missing: keys };
+
+  const touched = {};
+  keys.forEach(function (k) { Object.keys(patchesByKey[k]).forEach(function (c) { touched[c] = true; }); });
+  const idxs = Object.keys(touched).map(function (c) {
+    const i = headers.indexOf(c);
+    if (i === -1) throw new Error('updateRows_: ' + tabName + ' has no column ' + c);
+    return i;
+  });
+  const lo = Math.min.apply(null, idxs);
+  const width = Math.max.apply(null, idxs) - lo + 1;
+
+  const pkIdx = headers.indexOf(pk);
+  const pkCol = sheet.getRange(2, pkIdx + 1, lastRow - 1, 1).getValues();
+  const block = sheet.getRange(2, lo + 1, lastRow - 1, width).getValues();
+  const found = {};
+  let updated = 0;
+  for (let i = 0; i < pkCol.length; i++) {
+    const key = String(pkCol[i][0]);
+    const patch = patchesByKey[key];
+    if (!patch) continue;
+    found[key] = true;
+    Object.keys(patch).forEach(function (c) {
+      block[i][headers.indexOf(c) - lo] = encodeCell_(tabName, c, patch[c]);
+    });
+    updated++;
+  }
+  if (updated) sheet.getRange(2, lo + 1, lastRow - 1, width).setValues(block);
+  return { updated: updated, missing: keys.filter(function (k) { return !found[k]; }) };
+}
+
+/**
+ * Every suppressed address as a lookup object, from ONE read. isSuppressed_
+ * re-reads the whole tab per call, so an import loop used it N times.
+ */
+function suppressionSet_() {
+  const set = {};
+  readRows_('Suppression').forEach(function (r) { set[String(r.email).toLowerCase()] = true; });
+  return set;
+}
+
+/**
  * Returns every row as an object, each carrying a non-schema `_row` field
  * (1-indexed sheet row number) so updateRowAt_ can target it directly.
  * filterFn is optional: (obj) => boolean, applied after decoding.
