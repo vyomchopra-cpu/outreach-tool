@@ -1,12 +1,13 @@
 {
   "name": "outreach-tool",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "private": true,
   "description": "Internal outreach sending tool — admin console + per-exec sender agent (Apps Script)",
   "scripts": {
     "qa": "node test/qa.mjs"
   },
   "devDependencies": {
-    "@google/clasp": "^3.3.0"
+    "@google/clasp": "^3.3.0",
+    "eslint": "^10.16.0"
   }
 }

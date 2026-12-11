@@ -22,6 +22,8 @@ function check(name, fn) {
 // --- Hard-rule checks (grep-based, run against agent/ and admin/ source) ---
 import { readFileSync, readdirSync } from 'fs';
 import vm from 'vm';
+import { Linter } from 'eslint';
+import { createFakeApps } from './lib/fakeApps.mjs';
 
 function allSource(dir) {
   return readdirSync(dir).filter(f => f.endsWith('.gs') || f.endsWith('.json'))
@@ -994,17 +996,17 @@ check('every public admin function (no trailing _) calls requireAdmin_(), except
   if (unguarded.length) throw new Error('missing requireAdmin_() in: ' + unguarded.map(f => f.name).join(', '));
 });
 
-check('no project bundle uses a constant or helper that bundle does not define', () => {
-  // Each Apps Script project is one flat global scope assembled by COPYING files
-  // (scripts/sync-shared.sh), so a name defined only in a different project
-  // looks fine in review and throws ReferenceError at runtime. The gateway read
-  // TEST_CAMPAIGN_STATUS, defined only in admin/, and the per-campaign review
-  // queue silently never worked — the agent swallowed the error. new Function()
-  // parses without resolving names, so it cannot see this class of bug.
+check('no project bundle references a name it does not define (ESLint no-undef, per bundle)', () => {
+  // Each Apps Script project is ONE flat global scope assembled by COPYING files
+  // (scripts/sync-shared.sh), so a name that exists in another project — or that
+  // no longer exists at all — looks fine in review and throws ReferenceError at
+  // runtime. new Function() parses without resolving names, so it cannot see it.
+  // Two real incidents: the gateway read TEST_CAMPAIGN_STATUS (defined only in
+  // admin/), and v0.16.4 left `senderRow` in use after removing its declaration —
+  // an earlier regex version of this check only knew CONSTANTS and helper_()
+  // calls, so it passed on the second. This is the full rule, on every file.
   //
-  // Checks the two shapes this codebase uses for cross-file names:
-  // SCREAMING_SNAKE constants and trailing-underscore helper calls. Built from
-  // the canonical sources rather than the synced copies, so it does not depend
+  // Built from the canonical sources, not the synced copies, so it does not depend
   // on sync-shared.sh having been run.
   const files = (d) => readdirSync(d).filter(f => f.endsWith('.gs')).map(f => `${d}/${f}`);
   const shared = files('shared');
@@ -1013,24 +1015,31 @@ check('no project bundle uses a constant or helper that bundle does not define',
     agent: [...files('agent'), ...shared],
     gateway: [...files('gateway').filter(f => f !== 'gateway/Store.gs'), ...shared, 'admin/Store.gs'],
   };
-  // One pass, so a quote inside a comment or "//" inside a string cannot confuse the other.
-  // Regex literals are stripped too (they can contain error-code names); one is
-  // only recognised after punctuation, so division is left alone.
-  const stripAll = (s) => s.replace(
-    /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`|(?<=(?:[(,=:[!&|?{};]|\breturn)\s*)\/(?:[^\/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[gimsuy]*/g,
-    (m) => (m[0] === '/' ? '' : "''"));
+  // Apps Script services and runtime objects available to every project.
+  const APPS_SCRIPT = ['SpreadsheetApp', 'Utilities', 'LockService', 'Session', 'MailApp', 'ScriptApp', 'PropertiesService',
+    'CacheService', 'UrlFetchApp', 'ContentService', 'HtmlService', 'Logger', 'console', 'GmailApp', 'DriveApp', 'CalendarApp', 'XmlService'];
+  const linter = new Linter();
   const problems = [];
   Object.entries(bundles).forEach(([name, list]) => {
-    const src = list.map(f => stripAll(readFileSync(f, 'utf8'))).join('\n');
-    const declared = new Set();
-    for (const m of src.matchAll(/\b(?:function|const|let|var)\s+([A-Za-z_$][\w$]*)/g)) declared.add(m[1]);
-    const used = new Set();
-    for (const m of src.matchAll(/(?<![\w$.])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b(?!\s*:)/g)) used.add(m[1]);
-    for (const m of src.matchAll(/(?<![\w$.])([A-Za-z]\w*_)\s*\(/g)) used.add(m[1]);
-    const missing = [...used].filter(n => !declared.has(n));
-    if (missing.length) problems.push(`${name}: ${missing.sort().join(', ')}`);
+    const sources = list.map(f => [f, readFileSync(f, 'utf8')]);
+    // Every name declared at the top level of ANY file in the bundle is a global to all of them.
+    const globals = {};
+    APPS_SCRIPT.forEach(g => { globals[g] = 'readonly'; });
+    sources.forEach(([, src]) => {
+      for (const m of src.matchAll(/^(?:function\s+([A-Za-z_$][\w$]*)|(?:const|let|var)\s+([A-Za-z_$][\w$]*))/gm)) {
+        globals[m[1] || m[2]] = 'readonly';
+      }
+    });
+    sources.forEach(([file, src]) => {
+      const msgs = linter.verify(src, [{
+        files: ['**/*.gs'],
+        languageOptions: { ecmaVersion: 2022, sourceType: 'script', globals },
+        rules: { 'no-undef': 'error' },
+      }], file);
+      msgs.forEach(m => problems.push(`${name}: ${file}:${m.line} ${m.fatal ? 'PARSE ERROR ' : ''}${m.message}`));
+    });
   });
-  if (problems.length) throw new Error('undefined in bundle — ' + problems.join(' | '));
+  if (problems.length) throw new Error(problems.slice(0, 12).join(' | ') + (problems.length > 12 ? ` … +${problems.length - 12} more` : ''));
 });
 check('editing a draft clears the sender approval, and launch needs preflight_passed', () => {
   // The gateway lets a sender approve a DRAFT. If an edit kept that approval, an
@@ -1248,6 +1257,58 @@ check('campaign requests: rows from the real form become drafts, and nothing her
   if (/DriveApp|UrlFetchApp/.test(src.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '')))
     throw new Error('Requests.gs must not fetch Drive files (that would need a broad Drive scope)');
   if (!/function readExternalTab_/.test(readFileSync('admin/Store.gs', 'utf8'))) throw new Error('external reads must live in Store.gs');
+});
+check('launch runs for real against a fake Sheet: canary, release, and every send lands in India business hours', () => {
+  // The real Store.gs, Campaign.gs, Schedule.gs and Preflight.gs, executed — not pattern-matched.
+  const app = createFakeApps();
+  app.bootstrap();
+  const SENDER = 'vyom.chopra@moveinsync.com';
+  const now = new Date();
+  app.insert('Senders', [{ email: SENDER, display_name: 'Vyom Chopra', status: 'active',
+    ramp_start_date: new Date(Date.now() - 30 * 864e5), timezone: 'Asia/Kolkata', last_heartbeat: now, sends_expire_at: '' }]);
+  app.insert('Delegations', [{ id: 'dg1', requested_by: SENDER, delegator_email: SENDER, status: 'approved',
+    approval_mode: 'blanket', days_requested: 14, days_approved: 14 }]);
+  app.insert('Campaigns', [{ id: 'c1', name: 'T', status: 'preflight_passed', subject: 'Quick question, {{firstName}}',
+    preheader: 'A short thought', body_source: '<p>Hi {{firstName}},</p><p>Not relevant? Write to {{unsubscribe}}.</p>',
+    sender_pool: SENDER, tz_mode: 'sender', send_window: '9:00-17:00', created_by: SENDER, created_at: now, seed_passed_at: now }]);
+  app.insert('Recipients', Array.from({ length: 50 }, (_, i) => ({ id: 'r' + i, campaign_id: 'c1', email: `p${i}@example.com`,
+    first_name: 'P' + i, last_name: 'X', company: 'Co', title: 'T', assigned_sender: SENDER, status: 'queued', custom: {} })));
+
+  app.call('launchCampaignCanary', 'c1');
+  let queue = app.rows('Queue');
+  if (queue.length !== 5) throw new Error('canary should schedule 5, scheduled ' + queue.length);
+  if (app.rows('Campaigns')[0].status !== 'canary') throw new Error('campaign not in canary: ' + app.rows('Campaigns')[0].status);
+
+  app.call('releaseCanary', 'c1');
+  queue = app.rows('Queue');
+  if (queue.length !== 50) throw new Error('release should leave 50 queued sends, got ' + queue.length);
+  if (new Set(queue.map((q) => q.id)).size !== 50) throw new Error('duplicate Queue ids');
+  if (app.rows('Campaigns')[0].status !== 'running') throw new Error('campaign not running after release');
+  if (app.rows('Recipients').some((r) => r.status !== 'scheduled')) throw new Error('some recipients were not marked scheduled');
+
+  // "As per stipulated times, like India": weekdays only, 09:00-17:00 IST, never above the daily cap.
+  const perDay = {};
+  queue.forEach((q) => {
+    const d = new Date(q.due_at_utc);
+    const ist = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', weekday: 'short', hour: '2-digit', minute: '2-digit',
+      year: 'numeric', month: '2-digit', day: '2-digit', hour12: false }).formatToParts(d)
+      .reduce((a, x) => { a[x.type] = x.value; return a; }, {});
+    if (['Sat', 'Sun'].includes(ist.weekday)) throw new Error('a send is scheduled for ' + ist.weekday);
+    const h = Number(ist.hour === '24' ? 0 : ist.hour);
+    if (h < 9 || h >= 17) throw new Error(`a send is scheduled for ${ist.hour}:${ist.minute} IST, outside 09:00-17:00`);
+    const day = `${ist.year}-${ist.month}-${ist.day}`;
+    perDay[day] = (perDay[day] || 0) + 1;
+  });
+  const worst = Math.max(...Object.values(perDay));
+  if (worst > 20) throw new Error('more than 20 sends scheduled on one day for one sender: ' + worst);
+  if (Object.keys(perDay).length < 3) throw new Error('50 recipients at <=20/day should span at least 3 days, spans ' + Object.keys(perDay).length);
+});
+check('the fake store is faithful where it matters: the script lock is not re-entrant', () => {
+  const app = createFakeApps();
+  app.bootstrap();
+  let threw = false;
+  try { app.call('withLock_', () => app.call('withLock_', () => 1)); } catch (e) { threw = /store lock/.test(e.message); }
+  if (!threw) throw new Error('nested withLock_ succeeded — the fake no longer models a non-re-entrant lock');
 });
 check('every function in gateway/AgentApi.gs is sender-gated by requireSender_(), except the pre-registration paths', () => {
   // Two kinds of deliberate exception, both for the same structural reason:

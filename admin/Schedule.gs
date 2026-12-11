@@ -13,7 +13,8 @@
 function scheduleForSender_(campaign, senderEmail, recipients) {
   // senderState_ also covers an expired delegation window. Scheduling against a
   // lapsed one queued jobs the agent would then refuse on every poll.
-  const state = senderState_(findRow_('Senders', senderEmail));
+  const senderRow = findRow_('Senders', senderEmail);
+  const state = senderState_(senderRow);
   if (!state.canSend) {
     throw new Error('Sender ' + senderEmail + ' cannot send — ' + state.reason
       + (state.exists ? '' : ' — see docs/BUILD_ORDER.md Stage 4'));

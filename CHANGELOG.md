@@ -12,6 +12,21 @@ belongs in the commit message and the file it touched, not here.
 
 ---
 
+## [0.18.1] — 2026-12-11
+
+### Fixed
+- **Launching a campaign failed.** Starting the first-5 "canary" send stopped
+  with "senderRow is not defined". This was introduced in 0.16.4 (Dec 4) and
+  was live since then. No campaign had been launched in that time, so nothing
+  was lost or half-sent.
+
+### Changed
+- The automated checks now run the launch path against a stand-in Sheet — the
+  real code, not a pattern match — and check every file for names it uses but
+  never defines. Both new checks fail on the 0.16.4 code and pass now. The
+  earlier check only knew constants and helper functions, which is why it
+  missed this.
+
 ## [0.18.0] — 2026-12-10
 
 ### Added
