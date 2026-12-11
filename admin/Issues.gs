@@ -353,8 +353,10 @@ function emailSenderRestartLink(senderEmail) {
 
 /** Re-asks the senders a campaign is still waiting on. */
 function nudgeApproval(campaignId) {
-  const actor = requireAdmin_();
+  const actor = requireMember_();
+  const role = callerRole_();
   const campaign = getCampaign_noAuth_(campaignId);
+  assertOwnsCampaign_(actor, role, campaign);
   if (campaign.status !== 'awaiting_approval') throw new Error('This campaign is not waiting for approval');
   const state = approvalStateFromData_(campaign, approvalInputsFor_(campaign));
   const asked = [];
@@ -362,8 +364,15 @@ function nudgeApproval(campaignId) {
     if (p.state === 'approved') return;
     const pendingRequest = readRows_('Delegations', function (d) { return d.delegator_email === p.email && d.status === 'pending'; })[0];
     try {
-      if (pendingRequest) { emailDelegationInvite(pendingRequest.id, true); asked.push(p.email); return; }
+      if (pendingRequest) {
+        if (role !== 'admin') return; // re-sending an invitation to someone not yet set up is an admin's job
+        emailDelegationInvite(pendingRequest.id, true); asked.push(p.email); return;
+      }
       if (p.state === 'waiting') {
+        const cache = CacheService.getScriptCache();
+        const key = 'nudge:' + campaignId + ':' + p.email;
+        if (cache.get(key)) return; // already reminded within the hour — a button must not become a way to pester someone
+        cache.put(key, '1', 3600);
         MailApp.sendEmail({ to: p.email, replyTo: actor, name: 'MIS Outreach', subject: 'Reminder: a campaign is waiting for your approval',
           body: 'A campaign called "' + campaign.name + '" is waiting for your approval. Open your page to read it and approve or reject:\n' + agentDashboardUrl_(p.email) });
         asked.push(p.email);
@@ -392,7 +401,8 @@ function markOptoutsChecked(senderEmail, pastedAddresses) {
 
 /** Records a meeting booked with someone on a campaign — the only source of the "meetings" number. */
 function logMeeting(campaignId, email) {
-  const actor = requireAdmin_();
+  const actor = requireMember_();
+  assertOwnsCampaign_(actor, callerRole_(), getCampaign_noAuth_(campaignId));
   const target = String(email || '').toLowerCase().trim();
   const row = readRows_('Recipients', function (r) { return r.campaign_id === campaignId && String(r.email).toLowerCase() === target; })[0];
   if (!row) throw new Error(target + ' is not on that campaign');

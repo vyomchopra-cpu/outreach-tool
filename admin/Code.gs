@@ -39,7 +39,7 @@ function doGet(e) {
       + '<li>Right domain: <strong>' + (email && email.toLowerCase().endsWith('@' + REPLY_TO_DOMAIN) ? 'yes' : 'NO') + '</strong></li>'
       + '<li>On the permanent list: <strong>' + (listed ? 'yes' : 'no') + '</strong></li>'
       + '<li>Has a time-boxed grant: <strong>' + (grant ? 'yes' : 'no') + '</strong></li>'
-      + '<li>Allowed in: <strong>' + (isAuthorizedAdmin_(email) ? 'YES' : 'no') + '</strong></li>'
+      + '<li>Allowed in as: <strong>' + (roleOf_(email) || 'no') + '</strong></li>'
       + '</ul>'
       + '<p style="color:#666;font-size:13px">If the first line is blank, your browser is signed '
       + 'into more than one Google account. Open this in an incognito window with your work '
@@ -47,7 +47,7 @@ function doGet(e) {
       + '— send this page to whoever runs the console.</p></div>');
   }
 
-  if (!isAuthorizedAdmin_(email)) {
+  if (!isAuthorizedMember_(email)) {
     // Deliberately a dead end now. Delegators never come here — approving
     // "send as me" happens on their OWN agent page, where their Google
     // consent and their send authorization already live (agent/Approve.gs).
@@ -105,11 +105,31 @@ function doGet(e) {
  * this email. Domain-restricted either way: this is an internal tool.
  */
 function isAuthorizedAdmin_(email) {
-  if (!email) return false;
+  return roleOf_(email) === 'admin';
+}
+
+/**
+ * What someone may do here: 'admin' (everything), 'member' (run their own campaigns, nothing else), or ''
+ * (nothing). The permanent allowlist is always admin. A grant row is admin unless it says role = member — rows
+ * written before roles existed have no role and keep meaning admin, so nobody loses or gains access by upgrading.
+ * Domain-restricted, expiring and revocable exactly as before.
+ *
+ * This is the only place a role is decided. Every public server function names what it needs on its first
+ * line (requireAdmin_ or requireMember_) — a test fails the build if one does not — because the page hiding
+ * a button is presentation, and this is the boundary.
+ */
+function roleOf_(email) {
+  if (!email) return '';
   const lower = email.toLowerCase();
-  if (!lower.endsWith('@' + REPLY_TO_DOMAIN)) return false;
-  if (ADMIN_ALLOWLIST.indexOf(lower) !== -1) return true;
-  return isAccessGrantValid_(lower);
+  if (!lower.endsWith('@' + REPLY_TO_DOMAIN)) return '';
+  if (ADMIN_ALLOWLIST.indexOf(lower) !== -1) return 'admin';
+  if (!isAccessGrantValid_(lower)) return '';
+  const row = findRow_('AccessGrants', lower);
+  return row && row.role === 'member' ? 'member' : 'admin';
+}
+
+function isAuthorizedMember_(email) {
+  return roleOf_(email) !== '';
 }
 
 /**
@@ -140,6 +160,38 @@ function requireAdmin_() {
     throw new Error('Not authorized: ' + (email || 'Google did not report who you are — try an incognito window, signed in with your work account only'));
   }
   return email;
+}
+
+/**
+ * For the functions a self-serve member may call: any signed-in role, returning who. Whatever a member calls must
+ * then limit itself to what is theirs (assertOwnsCampaign_, assertOwnsList_) — passing this proves who they are,
+ * not that the thing they named belongs to them.
+ */
+function requireMember_() {
+  const email = currentUserEmail_();
+  if (!isAuthorizedMember_(email)) {
+    throw new Error('Not authorized: ' + (email || 'Google did not report who you are — try an incognito window, signed in with your work account only'));
+  }
+  return email.toLowerCase();
+}
+
+/** 'admin' or 'member' for the person calling — only after requireMember_/requireAdmin_ has passed. */
+function callerRole_() {
+  return roleOf_(currentUserEmail_());
+}
+
+/** Whose campaign is it? The person who made it, or the person who asked for it. Admins may act on any. */
+function ownsCampaign_(email, role, campaign) {
+  if (role === 'admin') return true;
+  const me = String(email || '').toLowerCase();
+  return String(campaign.created_by || '').toLowerCase() === me || requesterOf_(campaign) === me;
+}
+function assertOwnsCampaign_(email, role, campaign) {
+  if (!ownsCampaign_(email, role, campaign)) throw new Error('That campaign isn\'t yours.');
+}
+function assertOwnsList_(email, role, list) {
+  if (role === 'admin') return;
+  if (!list || String(list.created_by || '').toLowerCase() !== String(email || '').toLowerCase()) throw new Error('That list isn\'t yours.');
 }
 
 /** Lets ui/Index.html pull in ui/Preview.html etc. via <?!= include('ui/Preview') ?> if split up later. */
@@ -181,7 +233,15 @@ function getClientConfig() {
  * be the same mistake in the other direction.
  */
 function getBootstrap() {
-  requireAdmin_();
+  requireMember_();
+  const role = callerRole_();
+  if (role === 'member') {
+    // Everything a member's page needs and nothing about the machinery: no sender fleet, seed mailboxes, URLs or other people's campaigns.
+    return {
+      config: { sendWindow: SEND_WINDOW, dailyCapRamp: DAILY_CAP_RAMP, allowMultiTouch: ALLOW_MULTI_TOUCH, replyToDomain: REPLY_TO_DOMAIN },
+      killSwitch: isKillSwitchOn_(), campaigns: [], role: 'member',
+    };
+  }
   // Bring the Sheet's tabs and headers up to date once per release. A failure
   // here must not stop the console loading, so it is reported, not thrown.
   try { migrateSchemaIfNeeded_(); } catch (e) { console.log('schema migration failed: ' + e.message); }
@@ -190,7 +250,6 @@ function getBootstrap() {
     config: getClientConfig(),
     killSwitch: isKillSwitchOn_(),
     campaigns: listCampaigns(),
-    // Only admins can reach this function today; self-serve roles arrive with the server-side role checks.
     role: 'admin',
   };
 }

@@ -275,12 +275,11 @@ function senderSelfStatus(email, secret) {
 function pendingCampaignsForSender(email, secret) {
   requireSender_(email, secret);
 
-  // Only meaningful for someone who asked to review each one. A delegator on
-  // blanket approval should never be shown a queue of things to tick.
-  const wantsReview = readRows_('Delegations', function (d) {
+  // A delegator on blanket approval is not shown a queue of things to tick — except for a campaign
+  // whose approval_policy says each sender must approve it (see shared/Approval.gs).
+  const asksToReview = readRows_('Delegations', function (d) {
     return d.delegator_email === email && d.status === 'approved' && d.approval_mode === 'per_campaign';
   }).length > 0;
-  if (!wantsReview) return { wantsReview: false, campaigns: [] };
 
   // Shown while THIS sender has not decided — not while the campaign as a whole
   // has "some" approval, which hid it from everyone else in a multi-sender pool.
@@ -292,8 +291,10 @@ function pendingCampaignsForSender(email, secret) {
     return !!mine && mine.state === 'waiting';
   });
 
+  // Someone on a standing blanket approval is shown a queue only when a campaign needs THEIR explicit yes
+  // (a self-serve member's campaign always does); otherwise the queue stays empty for them, as before.
   return {
-    wantsReview: true,
+    wantsReview: asksToReview || campaigns.length > 0,
     campaigns: campaigns.map(function (c) {
       const recipients = readRows_('Recipients', function (r) { return r.campaign_id === c.id; });
       const sample = recipients[0] || {

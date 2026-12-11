@@ -31,11 +31,13 @@ function plainPreflightLine_(check) {
 }
 
 function reviewDraft(input) {
-  const actor = requireAdmin_();
-  return reviewDraft_(input, actor, new Date());
+  const actor = requireMember_();
+  const role = callerRole_();
+  if (input.listId) assertOwnsList_(actor, role, findRow_('Lists', input.listId));
+  return reviewDraft_(input, actor, new Date(), role);
 }
 
-function reviewDraft_(input, actor, now) {
+function reviewDraft_(input, actor, now, role) {
   const pool = (input.senderPool || []).filter(Boolean);
   const checks = [];
   const add = function (id, level, text) { checks.push({ id: id, level: level, text: text }); };
@@ -87,7 +89,7 @@ function reviewDraft_(input, actor, now) {
       const st = senderState_(rows[email], now);
       const del = delegations.filter(function (d) { return d.delegator_email === email; })[0];
       if (email === actor && st.canSend) add('sender:' + email, 'ok', 'You\'re sending as yourself, so pressing Send is your approval');
-      else if (st.canSend && del && del.approval_mode === 'blanket') add('sender:' + email, 'ok', name + ' has already said yes to sending');
+      else if (st.canSend && del && del.approval_mode === 'blanket' && role !== 'member') add('sender:' + email, 'ok', name + ' has already said yes to sending');
       else if (st.canSend) add('sender:' + email, 'ok', name + ' will be asked to read and approve this first');
       else add('sender:' + email, 'ok', name + ' isn\'t set up yet — they\'ll get an invitation, and nothing goes out until they say yes');
     });

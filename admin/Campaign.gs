@@ -52,7 +52,11 @@ function trackingFlag_(value, fallback) {
 
 /** input: { name, subject, bodySource, senderPool: [email,...], tzMode: 'sender'|'recipient', trackOpens, trackClicks } */
 function createCampaign(input) {
-  const admin = requireAdmin_();
+  return createCampaign_(input, requireAdmin_());
+}
+
+/** The same, for a caller that has already been checked (the automatic flow, which members use too). */
+function createCampaign_(input, admin) {
   if (!input.name || !input.subject || !input.bodySource) {
     throw new Error('name, subject, and bodySource are required');
   }

@@ -170,12 +170,14 @@ check('access grants are domain-restricted and checked for revocation + expiry',
   if (!/revoked/.test(src) || !/expires_at/.test(src)) throw new Error('isAccessGrantValid_ does not check both revoked and expiry');
 });
 
-check('isAuthorizedAdmin_ checks both the permanent allowlist and time-boxed grants', () => {
+check('roles: roleOf_ checks the permanent allowlist and time-boxed grants, and isAuthorizedAdmin_ means role admin', () => {
   const src = readFileSync('admin/Code.gs', 'utf8');
-  const fn = src.match(/function isAuthorizedAdmin_[\s\S]*?\n\}/);
-  if (!fn) throw new Error('isAuthorizedAdmin_ not found');
+  const fn = src.match(/function roleOf_[\s\S]*?\n\}/);
+  if (!fn) throw new Error('roleOf_ not found');
   if (!/ADMIN_ALLOWLIST/.test(fn[0])) throw new Error('permanent allowlist path missing');
   if (!/isAccessGrantValid_/.test(fn[0])) throw new Error('time-boxed grant path missing — access grants would silently do nothing');
+  const adm = src.match(/function isAuthorizedAdmin_[\s\S]*?\n\}/);
+  if (!adm || !/roleOf_\(email\) === 'admin'/.test(adm[0])) throw new Error('isAuthorizedAdmin_ must mean role === admin, or a member would pass every admin check');
 });
 
 check('time-boxed sending access is admin-controlled, never self-declared by the registering agent', () => {
@@ -991,23 +993,35 @@ function extractFunctions_(src) {
   return fns;
 }
 
-check('every public admin function (no trailing _) calls requireAdmin_(), except named exemptions', () => {
-  // Exemptions must be deliberate and documented at their definition site:
-  // doGet does its own isAuthorizedAdmin_ check before any Campaign.gs/Store.gs
-  // code runs; approveCampaignAsExec is intentionally exec-gated, not admin-gated.
-  // The sender-facing API (AgentApi.gs) lives entirely in gateway/ now, not
-  // here — it's checked separately, by requireSender_(), not requireAdmin_().
-  //
-  // The delegator-facing flow deliberately does NOT live here — it runs on
-  // the agent, as the delegator, so there is nothing in admin/ to exempt.
-  const EXEMPT = new Set(['doGet', 'approveCampaignAsExec']);
+// The ONLY public functions a self-serve member may call. Adding one means editing this list on purpose, in a
+// change somebody reads — every other public function must demand an admin. Each of these must also limit itself
+// to what is the member's own (the behavioural tests below pin that for the ones that take an id).
+const MEMBER_FUNCTIONS = ['getBootstrap', 'getHomeModel', 'listCampaignRequests', 'importHtmlUpload', 'createListFromCsv', 'createListFromFile',
+  'listSummary', 'verifyListWithReoon', 'listSavedLists', 'archiveList', 'estimateForSelection', 'previewDraftContent', 'reviewDraft',
+  'startAutoCampaign', 'stopAutoCampaign', 'listAutoCampaigns', 'releaseCanary', 'nudgeApproval', 'logMeeting', 'manuallySuppressBulk',
+  'listAvailableSenders'];
+const GUARD_EXEMPT = new Set(['doGet', 'approveCampaignAsExec']);
+function publicAdminFunctions_() {
   const adminFiles = readdirSync('admin').filter(f => f.endsWith('.gs'));
-  const src = adminFiles.map(f => readFileSync(`admin/${f}`, 'utf8')).join('\n');
-  const fns = extractFunctions_(src);
-  const unguarded = fns.filter(f =>
-    // Comments stripped: a "// requireAdmin_(" in a comment must not satisfy the guard.
-    !f.name.endsWith('_') && !EXEMPT.has(f.name) && !stripComments_(f.body).includes('requireAdmin_('));
-  if (unguarded.length) throw new Error('missing requireAdmin_() in: ' + unguarded.map(f => f.name).join(', '));
+  return extractFunctions_(adminFiles.map(f => readFileSync(`admin/${f}`, 'utf8')).join('\n')).filter(f => !f.name.endsWith('_'));
+}
+
+check('every public admin function demands an admin — except the pinned member list, which demands at least a member', () => {
+  // doGet does its own check before any other code runs; approveCampaignAsExec is exec-gated. The sender-facing API
+  // lives in gateway/ (requireSender_). Comments are stripped so "// requireAdmin_(" cannot satisfy a guard.
+  const bad = [];
+  publicAdminFunctions_().forEach(f => {
+    if (GUARD_EXEMPT.has(f.name)) return;
+    const body = stripComments_(f.body);
+    const admin = body.includes('requireAdmin_(');
+    const member = body.includes('requireMember_(') || body.includes('requireListAccess_(');
+    if (MEMBER_FUNCTIONS.includes(f.name)) { if (!member) bad.push(f.name + ' is on the member list but has no member guard'); }
+    else if (member) bad.push(f.name + ' lets members in but is not on the pinned MEMBER_FUNCTIONS list');
+    else if (!admin) bad.push(f.name + ' has no guard');
+  });
+  const present = new Set(publicAdminFunctions_().map(f => f.name));
+  MEMBER_FUNCTIONS.forEach(n => { if (!present.has(n)) bad.push(n + ' is pinned as a member function but no longer exists'); });
+  if (bad.length) throw new Error(bad.join('; '));
 });
 
 check('no project bundle references a name it does not define (ESLint no-undef, per bundle)', () => {
@@ -2497,6 +2511,175 @@ check('sample states have exactly the shape the live Home model has, so they can
     s.campaigns.forEach((c) => { cmp('campaign', c, real.campaigns[0]); cmp('metrics', c.metrics, real.campaigns[0].metrics); });
   });
   if (problems.length) throw new Error(problems.join('\n'));
+});
+
+
+// ───────────────────────────── self-serve roles ─────────────────────────────
+
+function expectErr_(fn, re, what) {
+  try { fn(); } catch (e) { if (re.test(String(e.message))) return; throw new Error((what || 'call') + ' failed with the wrong error: ' + e.message); }
+  throw new Error((what || 'call') + ' should have been refused');
+}
+const ADMIN_USER = 'vyom.chopra@moveinsync.com';
+function memberWorld_() {
+  const w = autoWorld_({ senders: [ADMIN_USER, 'asha@moveinsync.com'], people: 12 });
+  const as = (email) => { w.app.state.user = email; };
+  as(ADMIN_USER);
+  w.app.call('grantAccess', 'mimi@moveinsync.com', 30, 'test', 'member');
+  w.app.call('grantAccess', 'swati@moveinsync.com', 30, 'test', 'member');
+  const csv = (tag) => 'Email,First Name\n' + Array.from({ length: 6 }, (_, i) => `${tag}${i}@example.com,P${i}`).join('\n');
+  const start = (list, extra = {}) => w.app.call('startAutoCampaign', { name: 'Mimi campaign', subject: 'Quick note, {{firstName}}', preheader: 'A short thought',
+    bodySource: AUTO_BODY, senderPool: ['asha@moveinsync.com'], listId: list.id, ...extra });
+  return { ...w, as, csv, start, adminStart: w.start };
+}
+
+check('roles: who is an admin, a member, or nobody', () => {
+  const { app, as } = memberWorld_();
+  const past = new Date(Date.now() - 864e5);
+  app.insert('AccessGrants', [
+    { email: 'legacy@moveinsync.com', expires_at: new Date(Date.now() + 864e5 * 5), revoked: false },                       // written before roles existed
+    { email: 'expired@moveinsync.com', expires_at: past, revoked: false, role: 'member' },
+    { email: 'revoked@moveinsync.com', expires_at: new Date(Date.now() + 864e5 * 5), revoked: true, role: 'member' },
+    { email: 'outsider@gmail.com', expires_at: new Date(Date.now() + 864e5 * 5), revoked: false, role: 'member' },
+  ]);
+  const role = (e) => app.call('roleOf_', e);
+  const want = { [ADMIN_USER]: 'admin', 'legacy@moveinsync.com': 'admin', 'mimi@moveinsync.com': 'member', 'expired@moveinsync.com': '',
+    'revoked@moveinsync.com': '', 'outsider@gmail.com': '', 'nobody@moveinsync.com': '', '': '' };
+  Object.keys(want).forEach((e) => { if (role(e) !== want[e]) throw new Error(`${e || '(blank)'} should be "${want[e]}" but is "${role(e)}"`); });
+  // an admin cannot be demoted by a grant row: the permanent list wins
+  app.call('grantAccess', ADMIN_USER, 5, '', 'member');
+  if (role(ADMIN_USER) !== 'admin') throw new Error('a grant row demoted someone on the permanent allowlist');
+  as('mimi@moveinsync.com');
+  expectErr_(() => app.call('grantAccess', 'swati@moveinsync.com', 5, '', 'admin'), /Not authorized/, 'a member granting someone admin');
+});
+
+check('roles: a stranger is refused by every public function, and a member by every function not on the pinned list', () => {
+  const { app, as } = memberWorld_();
+  const fns = publicAdminFunctions_().map((f) => f.name).filter((n) => !GUARD_EXEMPT.has(n));
+  as('stranger@moveinsync.com');
+  fns.forEach((n) => expectErr_(() => app.call(n), /Not authorized/, n + ' as a stranger'));
+  as('outsider@gmail.com');
+  fns.forEach((n) => expectErr_(() => app.call(n), /Not authorized/, n + ' as an outside address'));
+  as('mimi@moveinsync.com');
+  fns.filter((n) => !MEMBER_FUNCTIONS.includes(n)).forEach((n) => expectErr_(() => app.call(n), /Not authorized/, n + ' as a member'));
+});
+
+check('roles: a member sees and acts on only their own lists and campaigns; an admin sees all', () => {
+  const w = memberWorld_();
+  const { app, as } = w;
+  w.adminStart(); // the admin's own campaign, which a member must never see
+  as('mimi@moveinsync.com');
+  const mine = app.call('createListFromCsv', 'Mimi list', w.csv('m'), 'm.csv');
+  as('swati@moveinsync.com');
+  const hers = app.call('createListFromCsv', 'Swati list', w.csv('s'), 's.csv');
+
+  // lists
+  as('swati@moveinsync.com');
+  const names = app.call('listSavedLists').map((l) => l.name);
+  if (names.join() !== 'Swati list') throw new Error('a member saw lists that are not theirs: ' + names.join());
+  [['listSummary', [mine.id]], ['verifyListWithReoon', [mine.id]], ['archiveList', [mine.id]], ['estimateForSelection', [mine.id, ['asha@moveinsync.com']]],
+    ['reviewDraft', [{ listId: mine.id, senderPool: ['asha@moveinsync.com'], subject: 's', bodySource: AUTO_BODY }]],
+    ['startAutoCampaign', [{ name: 'Steal', subject: 's {{firstName}}', bodySource: AUTO_BODY, senderPool: ['asha@moveinsync.com'], listId: mine.id }]],
+  ].forEach(([fn, args]) => expectErr_(() => app.call(fn, ...args), /isn't yours/, fn + ' on someone else\'s list'));
+  as(ADMIN_USER);
+  const all = app.call('listSavedLists').map((l) => l.name).sort().join();
+  if (all !== 'L1,Mimi list,Swati list') throw new Error('an admin should see every list: ' + all);
+
+  // campaigns: Mimi starts one; Swati cannot touch it; the admin can
+  as('mimi@moveinsync.com');
+  const r = w.start(mine);
+  if (!r.started) throw new Error('a member could not start a campaign: ' + JSON.stringify(r));
+  const camp = app.rows('Campaigns').find((c) => c.name === 'Mimi campaign');
+  as('swati@moveinsync.com');
+  [['stopAutoCampaign', [camp.id]], ['releaseCanary', [camp.id]], ['nudgeApproval', [camp.id]], ['logMeeting', [camp.id, 'm0@example.com']]]
+    .forEach(([fn, args]) => expectErr_(() => app.call(fn, ...args), /isn't yours|Only the person who set/, fn + ' on someone else\'s campaign'));
+  if (app.call('listAutoCampaigns').length !== 0) throw new Error('a member saw another member\'s campaigns');
+  if (app.call('getHomeModel').campaigns.length !== 0) throw new Error('Home showed another member\'s campaign');
+  as('mimi@moveinsync.com');
+  if (app.call('getHomeModel').campaigns.map((c) => c.name).join() !== 'Mimi campaign') throw new Error('Home did not scope to the member\'s own campaigns (the admin\'s must not appear)');
+  app.call('stopAutoCampaign', camp.id);
+  as(ADMIN_USER);
+  if (app.call('getHomeModel').campaigns.length < 2) throw new Error('an admin\'s Home should include everyone\'s campaigns');
+});
+
+check('roles: a member\'s Home shows only problems that touch them, and only fixes they may perform', () => {
+  const w = memberWorld_();
+  const { app, as } = w;
+  w.adminStart(); // the admin's own campaign
+  const adminCamp = app.rows('Campaigns')[0];
+  as('mimi@moveinsync.com');
+  const ml = app.call('createListFromCsv', 'M', w.csv('m'), 'm.csv');
+  w.start(ml, { senderPool: [ADMIN_USER] });
+  const mineCamp = app.rows('Campaigns').find((c) => c.name === 'Mimi campaign');
+  const row = (id, kind, campaign, sender, sev = 'warn') => ({ id, kind, subject_key: id, campaign_id: campaign, sender_email: sender, people: 5, severity: sev, state: 'open',
+    summary: id, detail: 'd', opened_at: new Date(Date.now() - 3600000), last_seen_at: new Date() });
+  app.insert('Issues', [row('other-camp', 'queue_backlog', adminCamp.id, ''), row('mine', 'needs_release', mineCamp.id, ''), row('global', 'kill_switch_on', '', '', 'critical'),
+    row('their-sender', 'agent_dead', '', ADMIN_USER, 'critical'), row('unrelated-sender', 'agent_dead', '', 'asha@moveinsync.com', 'critical')]);
+  const seen = app.call('getHomeModel').issues;
+  const ids = seen.map((i) => i.id).sort().join();
+  if (ids !== 'global,mine,their-sender') throw new Error('wrong problems on a member\'s Home: ' + ids);
+  seen.forEach((i) => i.fixes.forEach((f) => { if (!['stop', 'release', 'nudge'].includes(f.id)) throw new Error('a member was offered the fix "' + f.id + '" which is an admin\'s job'); }));
+  as(ADMIN_USER);
+  if (app.call('getHomeModel').issues.length !== 5) throw new Error('an admin should see all five problems');
+});
+
+check('roles: a member\'s campaign needs each sender\'s own yes — a standing blanket approval does not cover it', () => {
+  const w = memberWorld_();
+  const { app, as } = w;
+  as('mimi@moveinsync.com');
+  const ml = app.call('createListFromCsv', 'M', w.csv('m'), 'm.csv');
+  const r = w.start(ml, { tzMode: 'recipient', intervalMinutes: 1 });
+  if (!r.started) throw new Error('did not start: ' + JSON.stringify(r));
+  const c = app.rows('Campaigns').find((x) => x.name === 'Mimi campaign');
+  if (c.approval_policy !== 'each') throw new Error('policy not recorded: ' + c.approval_policy);
+  if (c.created_by !== 'mimi@moveinsync.com') throw new Error('creator not recorded: ' + c.created_by);
+  if (c.tz_mode !== 'sender' || String(c.interval_minutes) !== '') throw new Error('a member changed the send clock or gap: ' + c.tz_mode + '/' + c.interval_minutes);
+  const st = app.call('approvalStateFromData_', c, app.call('approvalInputsFor_', c));
+  if (st.ok || st.perSender[0].state !== 'waiting') throw new Error('asha\'s blanket approval carried a member\'s campaign: ' + JSON.stringify(st.perSender));
+  if (!app.stats.mail.some((m) => m.to === 'asha@moveinsync.com' && /waiting for your approval/.test(m.subject))) throw new Error('asha was not asked to approve');
+  // the same sender on blanket, on an admin's campaign, is still approved at once (nothing changed for operators)
+  as(ADMIN_USER);
+  const lst = app.call('createListFromCsv', 'A', w.csv('a'), 'a.csv');
+  app.call('startAutoCampaign', { name: 'Admin campaign', subject: 'Quick note, {{firstName}}', bodySource: AUTO_BODY, senderPool: ['asha@moveinsync.com'], listId: lst.id });
+  const ac = app.rows('Campaigns').find((x) => x.name === 'Admin campaign');
+  if (!app.call('approvalStateFromData_', ac, app.call('approvalInputsFor_', ac)).ok) throw new Error('an operator\'s campaign lost its blanket approval');
+  // and the sender's queue must actually show the member's campaign, or it would wait forever
+  const gw = readFileSync('gateway/AgentApi.gs', 'utf8');
+  if (!/wantsReview: asksToReview \|\| campaigns\.length > 0/.test(gw)) throw new Error('the sender\'s review queue would hide a campaign that needs their explicit yes');
+});
+
+check('roles: members cannot send as someone who is not set up, use another person\'s request, or run more than three campaigns at once', () => {
+  const w = memberWorld_();
+  const { app, as } = w;
+  as('mimi@moveinsync.com');
+  const ml = app.call('createListFromCsv', 'M', w.csv('m'), 'm.csv');
+  expectErr_(() => w.start(ml, { senderPool: ['ghost@moveinsync.com'] }), /isn't set up to send/, 'an un-onboarded sender');
+  expectErr_(() => w.start(ml, { requestRef: '2026-12-01 10:00|swati@moveinsync.com' }), /request isn't yours/, 'someone else\'s request');
+  w.start(ml, { requestRef: '2026-12-01 10:00|mimi@moveinsync.com' }); // her own is fine
+  w.start(ml); w.start(ml);
+  expectErr_(() => w.start(ml), /already have 3 campaigns running/, 'a fourth campaign');
+  const active = app.call('listAvailableSenders');
+  if (active.some((s) => 'lastHeartbeat' in s || 'daysLeft' in s)) throw new Error('a member was shown sender machinery, not just names');
+  const b = app.call('getBootstrap');
+  if (b.role !== 'member' || 'seedMailboxes' in b.config || 'agentWebAppUrl' in b.config || b.campaigns.length) throw new Error('a member\'s bootstrap leaks admin detail: ' + JSON.stringify(Object.keys(b.config)));
+});
+
+check('roles: a member may add an opt-out (it only restricts), reminders are throttled, and an admin can still do everything', () => {
+  const w = memberWorld_();
+  const { app, as } = w;
+  as('mimi@moveinsync.com');
+  const r = app.call('manuallySuppressBulk', 'stop-me@example.com', 'asked');
+  if (r.suppressed !== 1) throw new Error('a member could not add an opt-out: ' + JSON.stringify(r));
+  if (!app.call('suppressionSet_')['stop-me@example.com']) throw new Error('the opt-out did not take effect');
+  const ml = app.call('createListFromCsv', 'M', w.csv('m'), 'm.csv');
+  w.start(ml);
+  const camp = app.rows('Campaigns').find((c) => c.name === 'Mimi campaign');
+  app.stats.mail.length = 0;
+  app.call('nudgeApproval', camp.id); app.call('nudgeApproval', camp.id);
+  if (app.stats.mail.filter((m) => /Reminder/.test(m.subject)).length !== 1) throw new Error('a reminder button became a way to pester someone: ' + app.stats.mail.length + ' mails');
+  as(ADMIN_USER);
+  app.call('listCampaigns'); app.call('listAccessGrants'); // admin-only functions still work for an admin
+  if (app.call('listAccessGrants').find((g) => g.email === 'mimi@moveinsync.com').role !== 'member') throw new Error('the access list does not show roles');
 });
 
 console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);

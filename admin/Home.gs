@@ -67,13 +67,17 @@ function campaignMetrics_(campaign, recipients, sentCount, sendersByEmail, now) 
   };
 }
 
-function buildHomeModel_(now) {
+/** What a self-serve member's Home may contain: their own campaigns, problems that touch them, and nothing that fixes the machinery. */
+const MEMBER_FIXES = ['stop', 'release', 'nudge'];
+
+function buildHomeModel_(now, onlyFor) {
   ensureTab_('Issues');
   const senders = readRows_('Senders');
   const sendersByEmail = {};
   senders.forEach(function (s) { sendersByEmail[s.email] = s; });
   const campaigns = readRows_('Campaigns', function (c) { return c.status !== TEST_CAMPAIGN_STATUS; })
-    .sort(function (a, b) { return new Date(b.created_at) - new Date(a.created_at); }).slice(0, 40);
+    .sort(function (a, b) { return new Date(b.created_at) - new Date(a.created_at); })
+    .filter(function (c) { return !onlyFor || ownsCampaign_(onlyFor, 'member', c); }).slice(0, 40);
   const ids = {};
   campaigns.forEach(function (c) { ids[c.id] = true; });
   const recipients = readRows_('Recipients', function (r) { return ids[r.campaign_id]; });
@@ -93,9 +97,17 @@ function buildHomeModel_(now) {
       score: Math.round((Number(i.people) || 1) * (1 + hoursOpen) * (i.severity === 'critical' ? 10 : 1)),
       campaignId: i.campaign_id || '', campaignName: campaign ? campaign.name : '', senderEmail: i.sender_email || '',
       assignedTo: i.assigned_to || '', due: i.due_date || '', overdue: !!i.due_date && String(i.due_date) < todayIso,
-      note: i.note || '', fixes: issueFixes_(i.kind),
+      note: i.note || '',
+      fixes: issueFixes_(i.kind).filter(function (f) { return !onlyFor || MEMBER_FIXES.indexOf(f.id) !== -1; }),
     };
   }).filter(function (i) { return i.kind !== 'selftest'; }) // diagnostics live under Admin, not on everyone's Home
+    .filter(function (i) {
+      if (!onlyFor) return true;
+      // a member sees a problem only if it is about their campaigns, one of their senders, or the global stop
+      return i.kind === 'kill_switch_on' || campaigns.some(function (c) {
+        return c.id === i.campaignId || (i.senderEmail && String(c.sender_pool || '').split(',').indexOf(i.senderEmail) !== -1);
+      });
+    })
     .sort(function (a, b) {
       return b.score - a.score || (b.severity === 'critical' ? 1 : 0) - (a.severity === 'critical' ? 1 : 0);
     });
@@ -140,6 +152,6 @@ function buildHomeModel_(now) {
 }
 
 function getHomeModel() {
-  requireAdmin_();
-  return buildHomeModel_(new Date());
+  const actor = requireMember_();
+  return buildHomeModel_(new Date(), callerRole_() === 'member' ? actor : '');
 }

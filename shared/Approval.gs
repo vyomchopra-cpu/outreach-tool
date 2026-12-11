@@ -29,9 +29,13 @@ function approvalStateFromData_(campaign, data, now) {
   const senders = {};
   (data.senders || []).forEach(function (s) { senders[s.email] = s; });
   const blanket = {};
-  (data.delegations || []).forEach(function (d) {
-    if (d.status === 'approved' && d.approval_mode === 'blanket') blanket[d.delegator_email] = true;
-  });
+  // A campaign written by a self-serve member says approval_policy = 'each': a standing "blanket" yes was given to
+  // an operator the sender trusts, not to whoever has a login, so it does not cover this campaign.
+  if (String(campaign.approval_policy || '') !== 'each') {
+    (data.delegations || []).forEach(function (d) {
+      if (d.status === 'approved' && d.approval_mode === 'blanket') blanket[d.delegator_email] = true;
+    });
+  }
   const decisions = {};
   (data.approvals || []).forEach(function (a) {
     if (a.campaign_id === campaign.id) decisions[a.sender_email] = a; // the latest row wins

@@ -175,7 +175,12 @@ function launchCanary_(campaignId, actor, toStatus) {
 }
 /** Schedules everyone still queued, after an admin has reviewed the canary's real sends. */
 function releaseCanary(campaignId) {
-  const admin = requireAdmin_();
+  const admin = requireMember_();
+  // Releasing is the human judgement that the first emails looked right. A requester who only asked for the
+  // campaign is not placed to make it; the person who set it up (or an admin) is.
+  if (callerRole_() !== 'admin' && String(getCampaign_noAuth_(campaignId).created_by || '').toLowerCase() !== admin) {
+    throw new Error('Only the person who set this campaign up (or an admin) can release it.');
+  }
   releaseCanary_(campaignId, admin);
 }
 function releaseCanary_(campaignId, actor) {

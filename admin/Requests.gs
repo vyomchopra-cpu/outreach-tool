@@ -141,7 +141,8 @@ function normalizeRequest_(obj, senders) {
  * started from it (Campaigns.request_ref).
  */
 function listCampaignRequests() {
-  requireAdmin_();
+  const actor = requireMember_();
+  const mineOnly = callerRole_() !== 'admin';
   const tab = readExternalTab_(CAMPAIGN_REQUESTS_SHEET_ID, CAMPAIGN_REQUESTS_TAB);
   const senders = readRows_('Senders');
   const used = {};
@@ -151,6 +152,7 @@ function listCampaignRequests() {
     .filter(function (r) { return r.some(function (cell) { return cell !== '' && cell !== null; }); })
     .map(function (r) { return normalizeRequest_(requestRowToObject_(tab.headers, r), senders); })
     .filter(function (r) { return r.submittedAt && r.requesterEmail; })
+    .filter(function (r) { return !mineOnly || String(r.requesterEmail).toLowerCase() === actor; }) // a member sees only their own requests
     .reverse()
     .slice(0, CAMPAIGN_REQUESTS_SHOWN)
     .map(function (r) { r.campaignId = used[r.ref] || ''; return r; });
@@ -165,7 +167,7 @@ const HTML_UPLOAD_MAX_BYTES = 400000;
  * anything.
  */
 function importHtmlUpload(html) {
-  requireAdmin_();
+  requireMember_();
   const text = String(html == null ? '' : html);
   if (!text.trim()) throw new Error('That file is empty');
   if (text.length > HTML_UPLOAD_MAX_BYTES) {

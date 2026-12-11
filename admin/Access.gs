@@ -39,7 +39,7 @@ function isAccessGrantValid_(email) {
  * admin action and needs no approval chain. An admin deciding whose name
  * outgoing mail carries is not, and has none.
  */
-function grantAccess(email, days, note) {
+function grantAccess(email, days, note, role) {
   const actor = requireAdmin_();
   const clean = String(email || '').toLowerCase().trim();
   if (!isValidEmail_(clean)) throw new Error('Not a valid email: ' + email);
@@ -57,9 +57,10 @@ function grantAccess(email, days, note) {
     expires_at: expiresAt,
     revoked: false,
     note: note || '',
+    role: role === 'member' ? 'member' : 'admin',
   });
-  logEvent_(actor, 'admin_action', { detail: { action: 'grant_access', email: clean, days: n } });
-  return { email: clean, expiresAt: expiresAt.toISOString() };
+  logEvent_(actor, 'admin_action', { detail: { action: 'grant_access', email: clean, days: n, role: role === 'member' ? 'member' : 'admin' } });
+  return { email: clean, expiresAt: expiresAt.toISOString(), role: role === 'member' ? 'member' : 'admin' };
 }
 
 /** Immediate — the next request from that email fails auth, no waiting for expiry. */
@@ -97,6 +98,7 @@ function listAccessGrants() {
       grantedAt: r.granted_at,
       expiresAt: r.expires_at,
       note: r.note || '',
+      role: r.role === 'member' ? 'member' : 'admin',
       status: revoked ? 'revoked' : (expired ? 'expired' : 'active'),
       daysLeft: (!revoked && !expired) ? Math.ceil((new Date(r.expires_at) - now) / 86400000) : 0,
     };

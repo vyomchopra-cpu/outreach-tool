@@ -355,7 +355,9 @@
     access: function () { refreshGrants(); },
   };
   window.VIEW_ENTER = window.VIEW_ENTER || {};
+  window.ROLE = ''; // unknown until getBootstrap answers; nothing admin-only is reachable while it is
   window.showView = function (view, navKey) {
+    if (window.ROLE !== 'admin' && ADMIN_VIEWS.indexOf(view) !== -1) view = 'home';
     const nav = navKey || (ADMIN_VIEWS.indexOf(view) !== -1 ? 'admin' : view);
     document.querySelectorAll('nav button').forEach(function (x) { x.classList.toggle('active', x.dataset.tab === nav); });
     document.querySelectorAll('.tab').forEach(function (x) { x.classList.remove('active'); });
@@ -375,6 +377,7 @@
   });
   $('btnGoKill').onclick = function () { window.showView('adminKill'); };
   window.applyRole = function (role) {
+    window.ROLE = role;
     const admin = role === 'admin';
     $('navAdmin').style.display = admin ? '' : 'none';
     $('btnSampleToggle').style.display = admin ? '' : 'none';
@@ -1410,7 +1413,7 @@
       setMsg('grantStatus', email + ' can now sign in, through ' + new Date(r.expiresAt).toLocaleDateString() + '.', 'good');
       $('grantEmail').value = ''; $('grantNote').value = '';
       refreshGrants();
-    }).withFailureHandler(fail('grantStatus')).grantAccess(email, days, $('grantNote').value);
+    }).withFailureHandler(fail('grantStatus')).grantAccess(email, days, $('grantNote').value, $('grantRole').value);
   };
 
   function revokeGrant(email) {
@@ -1431,7 +1434,7 @@
           + '<div class="hint">granted by ' + esc(g.grantedBy) + '  ·  ' + sub
           + (g.note ? '  ·  ' + esc(g.note) : '') + '</div></span>'
           + '<span style="display:flex;gap:8px;align-items:center">'
-          + '<span class="chip ' + chipClass + '">' + esc(g.status) + '</span>'
+          + '<span class="chip">' + (g.role === 'member' ? 'member' : 'admin') + '</span><span class="chip ' + chipClass + '">' + esc(g.status) + '</span>'
           + (g.status === 'active' ? '<button class="secondary tiny" data-act="revokeGrant" data-email="' + esc(g.email) + '">revoke</button>' : '')
           + '</span></div>';
       }).join('') : '<div class="empty">No grants issued yet.</div>';
@@ -1546,15 +1549,13 @@
   // comment in admin/Code.gs for why that matters on Apps Script specifically).
   google.script.run.withSuccessHandler(function (boot) {
     hideBar();
-    applyClientConfig(boot.config);
-    applyKillSwitch(boot.killSwitch);
-    applyCampaignList(boot.campaigns);
     window.applyRole(boot.role);
+    applyKillSwitch(boot.killSwitch);
+    if (boot.role === 'admin') { applyClientConfig(boot.config); applyCampaignList(boot.campaigns); refreshReadiness(); }
   }).withFailureHandler(function (err) {
     hideBar();
     $('campaignList').innerHTML = '<div class="msg bad">Failed to load: ' + esc(clean(err.message)) + '</div>';
   }).getBootstrap();
-  refreshReadiness();
 </script>
 <?!= include_('ui/UiKit') ?>
 <?!= include_('ui/Samples') ?>

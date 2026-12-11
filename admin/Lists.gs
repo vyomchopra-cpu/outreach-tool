@@ -25,8 +25,15 @@ function newListId_() {
  * suppression changes over time, so it is applied again each time the list is
  * attached — but the count is shown so nobody is surprised by it.
  */
+/** A list is its creator's: members work only with their own; admins with all. Returns who is asking. */
+function requireListAccess_(listId) {
+  const actor = requireMember_();
+  assertOwnsList_(actor, callerRole_(), findRow_('Lists', listId));
+  return actor;
+}
+
 function createListFromCsv(name, csvText, sourceFile) {
-  const admin = requireAdmin_();
+  const admin = requireMember_();
   return createListCore_(admin, name, csvText, sourceFile);
 }
 
@@ -35,7 +42,7 @@ function createListFromCsv(name, csvText, sourceFile) {
  * Nothing is read from Drive — the bytes come from the person's own browser.
  */
 function createListFromFile(name, fileName, kind, content) {
-  const admin = requireAdmin_();
+  const admin = requireMember_();
   return createListCore_(admin, name, contactFileToCsv_(fileName, kind, content), fileName);
 }
 
@@ -109,7 +116,7 @@ function riskyBuckets_() {
  * against today's opt-out list and every earlier campaign.
  */
 function listSummary(listId) {
-  requireAdmin_();
+  requireListAccess_(listId);
   return listSummary_(listId);
 }
 
@@ -141,7 +148,7 @@ function listSummary_(listId) {
  * list, before any campaign exists, so a bad address is known before anyone plans to send to it.
  */
 function verifyListWithReoon(listId) {
-  const admin = requireAdmin_();
+  const admin = requireListAccess_(listId);
   const apiKey = reoonApiKey_();
   if (!apiKey) throw new Error('Address checking is not switched on yet — an admin needs to add the Reoon key.');
   const todo = readRows_('ListMembers', function (m) { return m.list_id === listId && !m.verify_status && m.member_id; });
@@ -172,10 +179,13 @@ function verifyListWithReoon(listId) {
 
 /** Active lists with what an operator needs to choose one: size, age, how much is verified. */
 function listSavedLists() {
-  requireAdmin_();
+  const actor = requireMember_();
+  const mineOnly = callerRole_() !== 'admin';
   ensureTab_('Lists');
   ensureTab_('ListMembers');
-  const lists = readRows_('Lists', function (l) { return l.status !== 'archived'; });
+  const lists = readRows_('Lists', function (l) {
+    return l.status !== 'archived' && (!mineOnly || String(l.created_by || '').toLowerCase() === actor);
+  });
   if (lists.length === 0) return [];
   const stats = {};
   readRows_('ListMembers').forEach(function (m) {
@@ -197,7 +207,7 @@ function listSavedLists() {
 }
 
 function archiveList(listId) {
-  const admin = requireAdmin_();
+  const admin = requireListAccess_(listId);
   const list = findRow_('Lists', listId);
   if (!list) throw new Error('No such list: ' + listId);
   updateRow_('Lists', listId, { status: 'archived' });

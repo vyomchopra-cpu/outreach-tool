@@ -58,7 +58,7 @@ function istLabel_(date) {
  * answer to "why isn't it all going out today" is never a surprise.
  */
 function estimateForSelection(listId, senderEmails) {
-  requireAdmin_();
+  requireListAccess_(listId);
   return estimateForSelection_(listId, senderEmails);
 }
 
@@ -91,12 +91,44 @@ function estimateForSelection_(listId, senderEmails) {
  * Same render path as a real send (previewCampaign_), against sample values.
  */
 function previewDraftContent(input) {
-  requireAdmin_();
+  requireMember_();
   const body = input.bodyMode === 'simple' ? withComplianceFooter_(sanitizeSimpleHtml_(input.bodySource)) : String(input.bodySource || '');
   return previewCampaign_({
     subject: String(input.subject || ''), preheader: String(input.preheader || ''),
     body_source: body, sender_pool: (input.senderPool || []).filter(Boolean).join(','),
   }, {});
+}
+
+// ───────────────────────────── self-serve rules ─────────────────────────────
+
+/** How many campaigns one member may have in flight at once. A flood of requests to execs is not something a form should allow. */
+const MEMBER_MAX_ACTIVE_CAMPAIGNS = 3;
+
+/**
+ * What a member may NOT do that an admin may, enforced here and not in the page:
+ *   - send as someone who is not set up to send (inviting new senders is an admin's job);
+ *   - use anyone else's campaign request;
+ *   - have more than a few campaigns running at once;
+ *   - change the send clock or the gap between sends (those knobs only exist to be turned the wrong way).
+ * Returns the input to carry on with, with those knobs reset.
+ */
+function assertMemberMaySend_(actor, pool, input) {
+  const now = new Date();
+  const rows = {};
+  readRows_('Senders').forEach(function (s) { rows[s.email] = s; });
+  pool.forEach(function (email) {
+    if (!senderState_(rows[email], now).canSend) {
+      throw new Error(email.split('@')[0] + ' isn\'t set up to send yet — ask an admin to invite them first.');
+    }
+  });
+  const ref = String(input.requestRef || '');
+  if (ref && String(ref.split('|')[1] || '').toLowerCase() !== actor) throw new Error('That request isn\'t yours.');
+  const live = autoActiveStatuses_();
+  const running = readRows_('Campaigns', function (c) { return ownsCampaign_(actor, 'member', c) && live.indexOf(c.status) !== -1; }).length;
+  if (running >= MEMBER_MAX_ACTIVE_CAMPAIGNS) {
+    throw new Error('You already have ' + running + ' campaigns running. Wait for one to finish (or stop it) before starting another.');
+  }
+  return Object.assign({}, input, { intervalMinutes: '', tzMode: 'sender' });
 }
 
 // ───────────────────────────── start ─────────────────────────────
@@ -113,10 +145,13 @@ function previewDraftContent(input) {
  * is requested, until the content is fit to send.
  */
 function startAutoCampaign(input) {
-  const actor = requireAdmin_();
+  const actor = requireMember_();
+  const role = callerRole_();
   const pool = (input.senderPool || []).filter(Boolean);
   if (pool.length === 0) throw new Error('Choose at least one sender');
   if (!input.listId) throw new Error('Choose a list');
+  assertOwnsList_(actor, role, findRow_('Lists', input.listId));
+  if (role === 'member') input = assertMemberMaySend_(actor, pool, input);
 
   // A list whose addresses are meant to be checked must have been checked. Done BEFORE anything is created, so a
   // refusal leaves no half-made campaign behind. (Checking is switched on by adding the Reoon key.)
@@ -128,13 +163,14 @@ function startAutoCampaign(input) {
   // The simple editor hands over rich text; reduce it to a safe subset and make sure the opt-out line is there.
   if (input.bodyMode === 'simple') input = Object.assign({}, input, { bodySource: withComplianceFooter_(sanitizeSimpleHtml_(input.bodySource)) });
 
-  const campaignId = createCampaign(input);
+  const campaignId = createCampaign_(input, actor);
   const attached = attachListToCampaign_(input.listId, campaignId, actor);
   if (attached.added === 0) {
     throw new Error('Nobody could be added from that list (' + attached.suppressed + ' opted out, ' + attached.alreadyOnCampaign
       + ' already on it, ' + attached.missingTimezone + ' without a time zone). Draft ' + campaignId + ' was left empty.');
   }
-  updateRow_('Campaigns', campaignId, { list_id: input.listId });
+  // A member's campaign never rides a sender's standing "blanket" approval: each sender must read and approve it.
+  updateRow_('Campaigns', campaignId, { list_id: input.listId, approval_policy: role === 'member' ? 'each' : '' });
 
   const campaign = getCampaign_noAuth_(campaignId);
   const preflight = runPreflight_(campaign);
@@ -214,7 +250,8 @@ function requestApprovals_(campaign, actor) {
 
 /** Stops a campaign that the advancer is carrying. Sends already queued wait (a paused campaign hands out no jobs). */
 function stopAutoCampaign(campaignId) {
-  const actor = requireAdmin_();
+  const actor = requireMember_();
+  assertOwnsCampaign_(actor, callerRole_(), getCampaign_noAuth_(campaignId));
   transitionCampaign_(campaignId, autoActiveStatuses_(), CAMPAIGN_STATUS.paused, { auto_note: 'Stopped by ' + actor });
   logEvent_(actor, 'halt', { campaignId: campaignId, detail: { action: 'stop_auto' } });
 }
@@ -412,8 +449,9 @@ function advanceCampaign_(campaign, now, killed) {
 
 /** Every automatic campaign with where it is, what it is waiting for, and per-sender approval. Newest first. */
 function listAutoCampaigns() {
-  requireAdmin_();
-  const campaigns = readRows_('Campaigns', function (c) { return !!c.auto_mode; })
+  const actor = requireMember_();
+  const role = callerRole_();
+  const campaigns = readRows_('Campaigns', function (c) { return !!c.auto_mode && ownsCampaign_(actor, role, c); })
     .sort(function (a, b) { return new Date(b.auto_started_at) - new Date(a.auto_started_at); }).slice(0, 25);
   if (campaigns.length === 0) return [];
   const ids = {};

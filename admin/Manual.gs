@@ -17,7 +17,10 @@
  * across every campaign.
  */
 function manuallySuppress(email, reason) {
-  const admin = requireAdmin_();
+  return manuallySuppress_(email, reason, requireAdmin_());
+}
+
+function manuallySuppress_(email, reason, admin) {
   const clean = String(email || '').toLowerCase().trim();
   if (!isValidEmail_(clean)) throw new Error('Not a valid email: ' + email);
 
@@ -69,12 +72,13 @@ function manuallyMarkReplied(campaignId, email) {
 
 /** Bulk paste-in, one address per line — realistically how an exec forwards a batch of opt-outs. */
 function manuallySuppressBulk(text, reason) {
-  requireAdmin_();
+  // Members may add opt-outs: it only ever makes sending MORE restrictive, and each one is logged with who added it.
+  const actor = requireMember_();
   const lines = String(text || '').split(/[\s,;]+/).map(function (s) { return s.trim(); }).filter(Boolean);
   const result = { suppressed: 0, invalid: [] };
   lines.forEach(function (line) {
     try {
-      manuallySuppress(line, reason);
+      manuallySuppress_(line, reason, actor);
       result.suppressed++;
     } catch (e) {
       result.invalid.push(line);

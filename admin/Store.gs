@@ -14,7 +14,9 @@ const SCHEMA = {
     'exec_approved_by', 'exec_approved_at', 'seed_passed_at', 'canary_released_at',
     'projected_completion', 'track_opens', 'track_clicks', 'request_ref',
     // automatic flow
-    'auto_mode', 'auto_started_by', 'auto_started_at', 'seed_run_tag', 'canary_launched_at', 'auto_note', 'list_id'],
+    'auto_mode', 'auto_started_by', 'auto_started_at', 'seed_run_tag', 'canary_launched_at', 'auto_note', 'list_id',
+    // self-serve and follow-ups: who must approve each campaign, and what a follow-up is a follow-up OF
+    'approval_policy', 'followup_of', 'followup_segment', 'reply_check_by', 'reply_check_at', 'reply_check_note'],
   Recipients: ['id', 'campaign_id', 'email', 'first_name', 'last_name', 'company', 'title',
     'recipient_tz', 'custom', 'assigned_sender', 'status', 'status_reason', 'verify_status', 'meeting_at'],
   Queue: ['id', 'campaign_id', 'recipient_id', 'sender_email', 'due_at_utc', 'status',
@@ -31,7 +33,7 @@ const SCHEMA = {
   // Time-boxed console access, granted from the dashboard instead of a code
   // edit + redeploy — see admin/Access.gs. ADMIN_ALLOWLIST (shared/Config.gs)
   // is the standing/permanent list; this is the temporary one.
-  AccessGrants: ['email', 'display_name', 'granted_by', 'granted_at', 'expires_at', 'revoked', 'note'],
+  AccessGrants: ['email', 'display_name', 'granted_by', 'granted_at', 'expires_at', 'revoked', 'note', 'role'],
   // Append-only detector output — see admin/Monitor.gs.
   Incidents: ['ts', 'severity', 'detector', 'summary', 'detail', 'notified'],
   /**

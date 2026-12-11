@@ -392,13 +392,20 @@ function execApprovalStatus_(campaign) {
  * approval that produced it.
  */
 function listAvailableSenders() {
-  requireAdmin_();
+  requireMember_();
+  const isMember = callerRole_() === 'member';
   const now = new Date();
   const approvals = {};
   readRows_('Delegations', function (r) { return r.status === 'approved'; })
     .forEach(function (r) { approvals[r.delegator_email] = r; });
 
-  return readRows_('Senders').map(function (s) {
+  const all = readRows_('Senders');
+  if (isMember) {
+    // A member can choose among people who are ready to send. Nothing about the fleet beyond a name and an address.
+    return all.filter(function (s) { return senderState_(s, now).canSend; })
+      .map(function (s) { return { email: s.email, displayName: s.display_name, canSend: true }; });
+  }
+  return all.map(function (s) {
     const state = senderState_(s, now);
     const approval = approvals[s.email];
     return {
