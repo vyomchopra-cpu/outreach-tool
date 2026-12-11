@@ -38,7 +38,8 @@ function homeNotices_(caps) {
     n.push('We can\'t see replies or bounces yet, so those numbers show as "not measurable" rather than zero. Check each sender\'s inbox for replies.');
   }
   if (caps.singleTouchOnly) {
-    n.push('Campaigns send one email per person for now. We can\'t yet tell who has replied, and following up on someone who already answered isn\'t acceptable. Follow-ups switch on once reply detection is live.');
+    n.push('Each campaign sends one email per person. A follow-up is a separate campaign you start on purpose (up to two per person, ' + FOLLOWUP_MIN_DAYS
+      + '+ days apart). Until reply detection is live, whoever builds it has to confirm they checked the inbox for replies.');
   }
   if (!caps.verification) {
     n.push('Addresses are not being verified before sending, so some may bounce. Adding a Reoon key turns this on.');

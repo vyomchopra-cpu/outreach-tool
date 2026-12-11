@@ -999,7 +999,7 @@ function extractFunctions_(src) {
 const MEMBER_FUNCTIONS = ['getBootstrap', 'getHomeModel', 'listCampaignRequests', 'importHtmlUpload', 'createListFromCsv', 'createListFromFile',
   'listSummary', 'verifyListWithReoon', 'listSavedLists', 'archiveList', 'estimateForSelection', 'previewDraftContent', 'reviewDraft',
   'startAutoCampaign', 'stopAutoCampaign', 'listAutoCampaigns', 'releaseCanary', 'nudgeApproval', 'logMeeting', 'manuallySuppressBulk',
-  'listAvailableSenders', 'inspectRequestLinks', 'importListFromRequest', 'importCopyFromRequest'];
+  'listAvailableSenders', 'inspectRequestLinks', 'importListFromRequest', 'importCopyFromRequest', 'followUpOptions', 'createFollowUpList'];
 const GUARD_EXEMPT = new Set(['doGet', 'approveCampaignAsExec']);
 function publicAdminFunctions_() {
   const adminFiles = readdirSync('admin').filter(f => f.endsWith('.gs'));

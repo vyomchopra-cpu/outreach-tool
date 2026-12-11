@@ -94,7 +94,9 @@ const SCHEMA = {
   Issues: ['id', 'kind', 'subject_key', 'campaign_id', 'sender_email', 'people', 'severity', 'state',
     'summary', 'detail', 'opened_at', 'last_seen_at', 'resolved_at', 'resolved_by',
     'assigned_to', 'due_date', 'requester_email', 'notified', 'note'],
-  Lists: ['id', 'name', 'created_by', 'created_at', 'member_count', 'source_file', 'status'],
+  Lists: ['id', 'name', 'created_by', 'created_at', 'member_count', 'source_file', 'status',
+    // a follow-up list remembers what it was built from and the reply check that went with it
+    'followup_of', 'followup_segment', 'reply_check_by', 'reply_check_at', 'reply_check_note'],
   ListMembers: ['list_id', 'email', 'first_name', 'last_name', 'company', 'title',
     'recipient_tz', 'custom', 'verify_status', 'member_id'],
 };

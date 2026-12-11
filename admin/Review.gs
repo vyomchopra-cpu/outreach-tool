@@ -73,6 +73,13 @@ function reviewDraft_(input, actor, now, role) {
     } else {
       add('verify', 'ok', 'Addresses were checked and look fine');
     }
+    const lrow = findRow_('Lists', input.listId);
+    if (lrow && lrow.followup_of) {
+      followUpProblems_(lrow, pool, actor, role || 'admin', now).forEach(function (p) { add('followup', 'block', p); });
+      const parent = findRow_('Campaigns', lrow.followup_of);
+      add('followup_info', 'ok', 'This is a follow-up to "' + (parent ? parent.name : 'an earlier campaign') + '": ' + people.sendable
+        + ' people who haven\'t replied, as far as we can tell. They get one more email, from the sender who wrote to them first.');
+    }
     if (people.previouslyEmailed) add('again', 'warn', people.previouslyEmailed + ' of these were already emailed by an earlier campaign');
   }
 
@@ -106,7 +113,8 @@ function reviewDraft_(input, actor, now, role) {
   // ── how it goes out: facts, not options ──
   add('first5', 'ok', 'We send a few first (at least one from each sender), check them, then send the rest');
   add('window', 'ok', 'Emails go out 9am–5pm India time, on weekdays only');
-  if (!ALLOW_MULTI_TOUCH) add('single', 'ok', 'One email per person for now — we can\'t yet tell who has replied, and following up on someone who already answered isn\'t acceptable');
+  if (!ALLOW_MULTI_TOUCH) add('single', 'ok', 'One email per person from this campaign. A follow-up is a separate campaign you start on purpose — up to two per person, '
+    + FOLLOWUP_MIN_DAYS + '+ days apart, only to people who haven\'t replied as far as we can tell');
 
   return { ok: !checks.some(function (c) { return c.level === 'block'; }), checks: checks, estimate: estimate, people: people };
 }

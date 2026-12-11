@@ -44,7 +44,10 @@ function manuallySuppress_(email, reason, admin) {
  * pending if multi-touch is ever enabled.
  */
 function manuallyMarkReplied(campaignId, email) {
-  const admin = requireAdmin_();
+  return manuallyMarkReplied_(campaignId, email, requireAdmin_());
+}
+
+function manuallyMarkReplied_(campaignId, email, admin) {
   const clean = String(email || '').toLowerCase().trim();
   const recipients = readRows_('Recipients', function (r) {
     return r.email === clean && (!campaignId || r.campaign_id === campaignId);

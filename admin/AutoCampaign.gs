@@ -150,8 +150,12 @@ function startAutoCampaign(input) {
   const pool = (input.senderPool || []).filter(Boolean);
   if (pool.length === 0) throw new Error('Choose at least one sender');
   if (!input.listId) throw new Error('Choose a list');
-  assertOwnsList_(actor, role, findRow_('Lists', input.listId));
+  const listRow = findRow_('Lists', input.listId);
+  assertOwnsList_(actor, role, listRow);
   if (role === 'member') input = assertMemberMaySend_(actor, pool, input);
+  // A follow-up list carries its own rules (same senders, a fresh reply check, nobody who has replied since): refuse before anything is created.
+  const followProblems = followUpProblems_(listRow, pool, actor, role, new Date());
+  if (followProblems.length) throw new Error(followProblems[0]);
 
   // A list whose addresses are meant to be checked must have been checked. Done BEFORE anything is created, so a
   // refusal leaves no half-made campaign behind. (Checking is switched on by adding the Reoon key.)
@@ -170,7 +174,12 @@ function startAutoCampaign(input) {
       + ' already on it, ' + attached.missingTimezone + ' without a time zone). Draft ' + campaignId + ' was left empty.');
   }
   // A member's campaign never rides a sender's standing "blanket" approval: each sender must read and approve it.
-  updateRow_('Campaigns', campaignId, { list_id: input.listId, approval_policy: role === 'member' ? 'each' : '' });
+  const patch = { list_id: input.listId, approval_policy: role === 'member' ? 'each' : '' };
+  if (listRow && listRow.followup_of) {
+    Object.assign(patch, { followup_of: listRow.followup_of, followup_segment: listRow.followup_segment,
+      reply_check_by: listRow.reply_check_by, reply_check_at: listRow.reply_check_at, reply_check_note: listRow.reply_check_note });
+  }
+  updateRow_('Campaigns', campaignId, patch);
 
   const campaign = getCampaign_noAuth_(campaignId);
   const preflight = runPreflight_(campaign);
