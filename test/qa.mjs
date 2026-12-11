@@ -999,7 +999,7 @@ function extractFunctions_(src) {
 const MEMBER_FUNCTIONS = ['getBootstrap', 'getHomeModel', 'listCampaignRequests', 'importHtmlUpload', 'createListFromCsv', 'createListFromFile',
   'listSummary', 'verifyListWithReoon', 'listSavedLists', 'archiveList', 'estimateForSelection', 'previewDraftContent', 'reviewDraft',
   'startAutoCampaign', 'stopAutoCampaign', 'listAutoCampaigns', 'releaseCanary', 'nudgeApproval', 'logMeeting', 'manuallySuppressBulk',
-  'listAvailableSenders'];
+  'listAvailableSenders', 'inspectRequestLinks', 'importListFromRequest', 'importCopyFromRequest'];
 const GUARD_EXEMPT = new Set(['doGet', 'approveCampaignAsExec']);
 function publicAdminFunctions_() {
   const adminFiles = readdirSync('admin').filter(f => f.endsWith('.gs'));
@@ -2680,6 +2680,132 @@ check('roles: a member may add an opt-out (it only restricts), reminders are thr
   as(ADMIN_USER);
   app.call('listCampaigns'); app.call('listAccessGrants'); // admin-only functions still work for an admin
   if (app.call('listAccessGrants').find((g) => g.email === 'mimi@moveinsync.com').role !== 'member') throw new Error('the access list does not show roles');
+});
+
+
+// ───────────────────────────── Drive pull-in ─────────────────────────────
+
+check('admin manifest scopes are exactly the known set: read-only Drive, no Drive writes, no mail reading', () => {
+  const scopes = JSON.parse(readFileSync('admin/appsscript.json', 'utf8')).oauthScopes.slice().sort();
+  const want = ['drive.readonly', 'script.external_request', 'script.scriptapp', 'script.send_mail', 'spreadsheets', 'userinfo.email']
+    .map((x) => 'https://www.googleapis.com/auth/' + x).sort();
+  if (scopes.join() !== want.join()) throw new Error('admin scopes changed — review each one on purpose:\n' + scopes.join('\n'));
+  if (scopes.some((x) => /gmail|mail\.google\.com|auth\/drive(\.file|\.appdata)?$/.test(x))) throw new Error('a mail-reading or Drive-writing scope is present');
+});
+
+check('Drive links: only https Drive/Docs links parse, and folders, slides and other hosts are refused', () => {
+  const { app } = memberWorld_();
+  const ID = 'a1B2c3D4e5F6g7H8i9J0kLmN';
+  const p = (u) => app.call('parseDriveLink_', u);
+  const table = [
+    [`https://drive.google.com/file/d/${ID}/view?usp=sharing`, 'file', ID], [`https://drive.google.com/open?id=${ID}`, 'file', ID],
+    [`https://drive.google.com/uc?export=download&id=${ID}`, 'file', ID], [`https://docs.google.com/spreadsheets/d/${ID}/edit#gid=0`, 'sheet', ID],
+    [`https://docs.google.com/document/d/${ID}/edit`, 'doc', ID], [`https://drive.google.com/drive/folders/${ID}`, 'folder', ''],
+    [`https://drive.google.com/drive/u/0/folders/${ID}`, 'folder', ''], [`https://docs.google.com/presentation/d/${ID}/edit`, 'unsupported', ''],
+    [`http://drive.google.com/file/d/${ID}/view`, 'other', ''], [`https://drive.google.com.evil.example/file/d/${ID}/view`, 'other', ''],
+    [`https://evil.example/drive.google.com/file/d/${ID}`, 'other', ''], [`https://drive.google.com/file/d/short/view`, 'other', ''], ['not a link', 'other', ''], ['', 'other', ''],
+  ];
+  table.forEach(([u, kind, id]) => { const r = p(u); if (r.kind !== kind || r.id !== id) throw new Error(`${u} -> ${JSON.stringify(r)}, wanted ${kind}/${id}`); });
+});
+
+function driveWorld_() {
+  const w = memberWorld_();
+  const { app } = w;
+  const ids = { list: 'listFileIdxlsx_aaaaaaaaaa', copy: 'copyFileIdhtml_bbbbbbbbbb', sheet: 'sheetFileId_cccccccccccc', doc: 'docFileId_dddddddddddddd',
+    denied: 'deniedFileId_eeeeeeeeeee', pdf: 'pdfFileId_fffffffffffffff', big: 'bigFileId_ggggggggggggggg', trashed: 'trashedFileId_hhhhhhhhh' };
+  const xlsx = readFileSync('test/fixtures/contacts.xlsx');
+  const mime = { xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', html: 'text/html', sheet: 'application/vnd.google-apps.spreadsheet',
+    doc: 'application/vnd.google-apps.document', pdf: 'application/pdf' };
+  const FILES = {
+    [ids.list]: { meta: { id: ids.list, name: 'Mimi contacts.xlsx', mimeType: mime.xlsx, size: String(xlsx.length) }, bytes: xlsx },
+    [ids.copy]: { meta: { id: ids.copy, name: 'email.html', mimeType: mime.html, size: '300' }, bytes: Buffer.from('<html><body><p>Hi {{firstName}}</p><script>x()</script><p>{{unsubscribe}}</p></body></html>') },
+    [ids.sheet]: { meta: { id: ids.sheet, name: 'Sheet list', mimeType: mime.sheet }, exported: 'Email,First Name\nsheet1@example.com,S1\nsheet2@example.com,S2\n' },
+    [ids.doc]: { meta: { id: ids.doc, name: 'Doc copy', mimeType: mime.doc }, exported: '<html><body><p>From a doc {{unsubscribe}}</p></body></html>' },
+    [ids.denied]: { denied: true }, [ids.pdf]: { meta: { id: ids.pdf, name: 'a.pdf', mimeType: mime.pdf, size: '10' }, bytes: Buffer.from('%PDF') },
+    [ids.big]: { meta: { id: ids.big, name: 'huge.xlsx', mimeType: mime.xlsx, size: String(9 * 1024 * 1024) }, bytes: Buffer.from('x') },
+    [ids.trashed]: { meta: { id: ids.trashed, name: 'old.xlsx', mimeType: mime.xlsx, trashed: true }, bytes: Buffer.from('x') },
+  };
+  const calls = [];
+  const signed = (buf) => Array.from(buf, (b) => (b > 127 ? b - 256 : b));
+  const resp = (code, body) => ({ getResponseCode: () => code,
+    getContentText: () => (Buffer.isBuffer(body) ? body.toString('utf8') : (typeof body === 'string' ? body : JSON.stringify(body || ''))),
+    getContent: () => signed(Buffer.isBuffer(body) ? body : Buffer.from(String(body))) });
+  app.sandbox.ScriptApp.getOAuthToken = () => 'tok';
+  app.sandbox.UrlFetchApp = { fetch(url, opts) {
+    calls.push(url);
+    if (!opts || !opts.headers || opts.headers.Authorization !== 'Bearer tok') return resp(401, '');
+    const m = /\/files\/([^/?]+)(\/export)?(\?.*)?$/.exec(url);
+    const f = m && FILES[decodeURIComponent(m[1])];
+    if (!f) return resp(404, '');
+    if (f.denied) return resp(403, '');
+    if (m[3] && /fields=/.test(m[3])) return resp(200, f.meta);
+    return resp(200, m[2] ? f.exported : f.bytes);
+  } };
+  const url = (id) => `https://drive.google.com/file/d/${id}/view?usp=sharing`;
+  const requests = [
+    { ref: 'r-mimi', requesterEmail: 'mimi@moveinsync.com', requesterName: 'Mimi', contactLinks: [url(ids.list)], copyLinks: [url(ids.copy)] },
+    { ref: 'r-swati', requesterEmail: 'swati@moveinsync.com', requesterName: 'Swati', contactLinks: [url(ids.sheet)], copyLinks: [`https://docs.google.com/document/d/${ids.doc}/edit`] },
+    { ref: 'r-bad', requesterEmail: 'mimi@moveinsync.com', requesterName: 'Mimi', contactLinks: [url(ids.denied), `https://drive.google.com/drive/folders/${ids.list}`, 'https://evil.example/x.xlsx', url(ids.big)],
+      copyLinks: [url(ids.pdf), url(ids.trashed), url(ids.list)] },
+  ];
+  app.sandbox.campaignRequests_ = () => requests;
+  return { ...w, ids, calls, url };
+}
+
+check('Drive pull-in: a member reads their own request\'s files, only ids from the request row are ever fetched, and the read is logged', () => {
+  const w = driveWorld_();
+  const { app, as, ids, calls } = w;
+  as('mimi@moveinsync.com');
+  const seen = app.call('inspectRequestLinks', 'r-mimi');
+  if (seen.links.length !== 2 || !seen.links.every((l) => l.usable)) throw new Error('links not usable: ' + JSON.stringify(seen.links));
+  const made = app.call('importListFromRequest', 'r-mimi', 0, 'From Mimi\'s request');
+  if (made.saved !== 3 || made.fileName !== 'Mimi contacts.xlsx') throw new Error('list not imported: ' + JSON.stringify(made));
+  const list = app.rows('Lists').find((l) => l.id === made.id);
+  if (list.created_by !== 'mimi@moveinsync.com' || list.source_file !== 'Mimi contacts.xlsx') throw new Error('list owner/source wrong: ' + JSON.stringify(list));
+  const copy = app.call('importCopyFromRequest', 'r-mimi', 1);
+  if (/script|<html|<body/i.test(copy.fragment) || !/Hi \{\{firstName\}\}/.test(copy.fragment)) throw new Error('copy not cleaned: ' + copy.fragment);
+  // containment: every request went to the Drive API for an id that is on that request's own links
+  if (!calls.length || calls.some((u) => !u.startsWith('https://www.googleapis.com/drive/v3/files/'))) throw new Error('a call left the Drive API: ' + calls.join('\n'));
+  calls.forEach((u) => { if (![ids.list, ids.copy].some((id) => u.includes('/files/' + id))) throw new Error('fetched a file that is not on the request: ' + u); });
+  if (!JSON.stringify(app.rows('Events')).includes('drive_read')) throw new Error('the read was not written to the audit log');
+});
+
+check('Drive pull-in: other people\'s requests, bad references and wrong roles are refused', () => {
+  const w = driveWorld_();
+  const { app, as, calls } = w;
+  as('mimi@moveinsync.com');
+  expectErr_(() => app.call('inspectRequestLinks', 'r-swati'), /isn't yours/, 'someone else\'s request');
+  expectErr_(() => app.call('importListFromRequest', 'r-swati', 0), /isn't yours/, 'importing from someone else\'s request');
+  expectErr_(() => app.call('importListFromRequest', 'https://drive.google.com/file/d/listFileIdxlsx_aaaaaaaaaa/view', 0), /wasn't found/, 'a link passed as the request');
+  expectErr_(() => app.call('importListFromRequest', 'r-mimi', 7), /no such link/, 'an index off the end');
+  expectErr_(() => app.call('importCopyFromRequest', 'r-mimi', 0), /isn't the email copy/, 'a list link used as email copy');
+  expectErr_(() => app.call('importListFromRequest', 'r-mimi', 1), /isn't the contact list/, 'an email link used as the list');
+  if (calls.length) throw new Error('Drive was called before the request was authorised: ' + calls.join(' '));
+  as('swati@moveinsync.com');
+  expectErr_(() => app.call('inspectRequestLinks', 'r-mimi'), /isn't yours/, 'swati on mimi\'s request');
+  as(ADMIN_USER);
+  if (app.call('inspectRequestLinks', 'r-swati').links.length !== 2) throw new Error('an admin should be able to use any request');
+  as('stranger@moveinsync.com');
+  expectErr_(() => app.call('inspectRequestLinks', 'r-mimi'), /Not authorized/, 'a stranger');
+});
+
+check('Drive pull-in: every way a file can be unusable gives a plain reason, and non-Google links are never fetched', () => {
+  const w = driveWorld_();
+  const { app, as, calls } = w;
+  as('mimi@moveinsync.com');
+  const links = app.call('inspectRequestLinks', 'r-bad').links;
+  const why = links.map((l) => l.why);
+  const want = [/isn't shared/, /folder/, /isn't a Google Drive link/, /over 8 MB/, /different kind|only read/, /bin/, /meant to be the email/];
+  want.forEach((re, i) => { if (links[i].usable || !re.test(why[i])) throw new Error(`link ${i} should be refused with ${re}: ${JSON.stringify(links[i])}`); });
+  if (calls.some((u) => /evil\.example/.test(u))) throw new Error('fetched a non-Google link');
+  if (calls.some((u) => /folders/.test(u))) throw new Error('tried to fetch a folder');
+  expectErr_(() => app.call('importListFromRequest', 'r-bad', 0), /isn't shared/, 'importing an unshared file');
+  // Google Sheets and Docs come through their export endpoints
+  as('swati@moveinsync.com');
+  const sheet = app.call('importListFromRequest', 'r-swati', 0, 'From a sheet');
+  if (sheet.saved !== 2) throw new Error('a Google Sheet list was not read: ' + JSON.stringify(sheet));
+  const doc = app.call('importCopyFromRequest', 'r-swati', 1);
+  if (!/From a doc/.test(doc.fragment)) throw new Error('a Google Doc was not read: ' + doc.fragment);
 });
 
 console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);

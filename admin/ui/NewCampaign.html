@@ -42,7 +42,7 @@
     function fresh() {
       return { step: 0, name: '', requestRef: '', requests: null, lists: null, senders: null, listId: '', summary: null, pool: [], estimate: null,
         subject: '', preheader: '', body: '', htmlMode: false, tz: 'sender', interval: '', trackOpens: true, trackClicks: false,
-        review: null, sent: null, busy: false, preferred: '' };
+        review: null, sent: null, busy: false, preferred: '', links: null };
     }
     let S = fresh();
     const msg = function (t, cls) { const m = $('ncMsg'); m.textContent = t || ''; m.className = 'msg ' + (cls || ''); };
@@ -126,10 +126,56 @@
         capture();
         S.requestRef = r.ref; S.name = r.draft.name || S.name; S.subject = r.draft.subject || ''; S.body = r.draft.body || '';
         $('ncName').value = S.name; // go() re-reads this field, so it must hold the request's name too
-        S.preferred = r.draft.sender || '';
+        S.preferred = r.draft.sender || ''; S.links = null;
         if (S.preferred && S.pool.indexOf(S.preferred) === -1) S.pool.push(S.preferred);
         ui.toast('Request loaded — name, subject and copy are filled in.'); go(1);
       };
+    }
+
+    // ── files named on the request (Drive links) ──
+    // The server reads them: the page only names a request and a position in that request's own links, never a file.
+    function loadLinks() {
+      if (!S.requestRef) return Promise.resolve([]);
+      if (S.links) return Promise.resolve(S.links);
+      return api('inspectRequestLinks', S.requestRef).then(function (r) { S.links = r.links || []; return S.links; });
+    }
+    function drawRequestFiles(role, boxId) {
+      const box = $(boxId); if (!box || !S.requestRef) return;
+      box.innerHTML = '<div class="hint">Checking the request\'s links…</div>';
+      loadLinks().then(function (links) {
+        const mine = links.filter(function (l) { return l.role === role; });
+        if (!mine.length) { box.innerHTML = ''; return; }
+        box.innerHTML = '<div class="surface lilac" style="margin-top:0"><strong>From the request</strong><div class="hint" style="margin:2px 0 6px">'
+          + (role === 'list' ? 'The contact list she linked' : 'The email she linked') + ' — one click instead of download and drop.</div>'
+          + mine.map(function (l) {
+            const label = l.name ? esc(l.name) : (l.url ? '<a target="_blank" rel="noopener noreferrer" href="' + esc(l.url) + '">open the link ↗</a>' : 'a link');
+            return '<div class="checkline ' + (l.usable ? 'ok' : 'warn') + '"><span class="ico">' + (l.usable ? '✓' : '!') + '</span><span style="flex:1">' + label
+              + (l.usable ? '' : '<div class="hint">' + esc(l.why) + '</div>') + '</span>'
+              + (l.usable ? '<button class="tiny" data-pull="' + l.index + '">' + (role === 'list' ? 'Use this list' : 'Use this email') + '</button>' : '') + '</div>';
+          }).join('') + '<div id="' + boxId + 'Msg" class="msg"></div></div>';
+        box.onclick = function (e) {
+          const b = e.target.closest('[data-pull]'); if (!b) return;
+          const m = $(boxId + 'Msg'); b.disabled = true; m.className = 'msg'; m.textContent = 'Reading the file…';
+          const idx = Number(b.getAttribute('data-pull'));
+          (role === 'list' ? pullList(idx, m) : pullCopy(idx, m)).catch(function (err) { b.disabled = false; m.className = 'msg bad'; m.textContent = err.message; });
+        };
+      }).catch(function (e) { box.innerHTML = '<div class="hint">Couldn\'t check the request\'s links (' + esc(e.message) + '). You can still drop the file in.</div>'; });
+    }
+    function pullList(idx, m) {
+      return api('importListFromRequest', S.requestRef, idx, '').then(function (r) {
+        const skipped = (r.invalid || 0) + (r.duplicates || 0);
+        m.className = 'msg good';
+        m.textContent = 'Added ' + ui.num(r.saved) + ' of ' + ui.num(r.total) + ' people from ' + r.fileName + (skipped ? ' — left out ' + (r.invalid || 0) + ' bad addresses and ' + (r.duplicates || 0) + ' repeats' : '') + '.';
+        S.listId = r.id; S.lists = null; return api('listSavedLists');
+      }).then(function (ls) { S.lists = ls; drawLists(); loadSummary(); });
+    }
+    function pullCopy(idx, m) {
+      return api('importCopyFromRequest', S.requestRef, idx).then(function (r) {
+        S.body = r.fragment; S.htmlMode = true; if ($('ncHtmlMode')) $('ncHtmlMode').checked = true;
+        drawEditor(); preview(); if ($('ncAdv')) $('ncAdv').open = true;
+        m.className = 'msg good';
+        m.textContent = 'Loaded ' + r.fileName + ' (shown as HTML under Advanced).' + (r.warnings && r.warnings.length ? ' ' + r.warnings.join(' ') : '');
+      });
     }
 
     // ── 2 · audience ──
@@ -138,9 +184,10 @@
         + '<div class="surface sky"><label for="ncList">A saved list</label><select id="ncList" style="width:100%;max-width:420px"><option value="">Loading…</option></select>'
         + '<div style="margin:14px 0 6px" class="hint">…or add a new one — drop a CSV or Excel file with an email column:</div>'
         + '<div class="dropzone" id="ncDrop">Drop a file here, or click to choose<br><span class="hint">CSV or .xlsx · up to 2,000 people</span></div><div id="ncUpMsg" class="msg"></div></div>'
-        + '<div id="ncSummary"></div>'
+        + '<div id="ncFromReq"></div><div id="ncSummary"></div>'
         + '<div class="sec-title">Who it\'s from</div><div class="surface mint" id="ncSenders">Loading…</div><div id="ncEstimate"></div>';
       ui.dropzone($('ncDrop'), '.csv,.xlsx,.txt,text/csv', onListFile);
+      drawRequestFiles('list', 'ncFromReq');
       Promise.all([S.lists || api('listSavedLists'), S.senders || api('listAvailableSenders')]).then(function (res) {
         S.lists = res[0] || []; S.senders = res[1] || [];
         drawLists(); drawSenders(); if (S.listId) loadSummary();
@@ -233,7 +280,7 @@
         + '<div class="cols" style="margin-top:16px"><div>'
         + '<label for="ncSubject">Subject</label><input id="ncSubject" style="width:100%" value="' + esc(S.subject) + '">'
         + '<label for="ncPre" style="margin-top:10px">Preview line <span class="hint">the grey text after the subject in the inbox</span></label><input id="ncPre" style="width:100%" value="' + esc(S.preheader) + '">'
-        + '<div style="margin-top:12px"><label>Email</label><div id="ncEditorWrap"></div></div>'
+        + '<div id="ncFromReqCopy" style="margin-top:12px"></div><div style="margin-top:12px"><label>Email</label><div id="ncEditorWrap"></div></div>'
         + '<div class="footnote" style="margin-top:8px">The opt-out line and our postal address are added at the bottom automatically. Replace anything in <strong>[[double brackets]]</strong> — checks won\'t pass until you do. '
         + 'Campaigns send one email per person for now: we can\'t yet tell who has replied, and following up on someone who already answered isn\'t acceptable.</div>'
         + '<details style="margin-top:14px" id="ncAdv"><summary class="linkish" style="list-style:none">Advanced</summary><div class="surface" style="background:var(--panel);border:1px solid var(--line)">'
@@ -249,6 +296,7 @@
         + '<button class="secondary tiny" id="ncDesk">Desktop</button><button class="secondary tiny" id="ncPhone">Phone</button></div>'
         + '<div id="ncPrevMeta" class="hint"></div><iframe id="ncPrev" sandbox style="width:100%;height:440px;border:1px solid var(--line);border-radius:10px;background:#fff;display:block;margin:0 auto"></iframe></div></div>';
       drawEditor();
+      drawRequestFiles('copy', 'ncFromReqCopy');
       $('ncTpls').onclick = function (e) {
         const b = e.target.closest('[data-tpl]'); if (!b) return;
         const t = MESSAGES[b.getAttribute('data-tpl')];

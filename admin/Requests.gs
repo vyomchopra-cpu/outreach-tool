@@ -143,19 +143,24 @@ function normalizeRequest_(obj, senders) {
 function listCampaignRequests() {
   const actor = requireMember_();
   const mineOnly = callerRole_() !== 'admin';
-  const tab = readExternalTab_(CAMPAIGN_REQUESTS_SHEET_ID, CAMPAIGN_REQUESTS_TAB);
-  const senders = readRows_('Senders');
   const used = {};
   readRows_('Campaigns').forEach(function (c) { if (c.request_ref) used[c.request_ref] = c.id; });
 
+  return campaignRequests_()
+    .filter(function (r) { return !mineOnly || String(r.requesterEmail).toLowerCase() === actor; }) // a member sees only their own requests
+    .slice(0, CAMPAIGN_REQUESTS_SHOWN)
+    .map(function (r) { r.campaignId = used[r.ref] || ''; return r; });
+}
+
+/** Every request on the form's response sheet, newest first. No access check: callers scope it (see listCampaignRequests, admin/Drive.gs). */
+function campaignRequests_() {
+  const tab = readExternalTab_(CAMPAIGN_REQUESTS_SHEET_ID, CAMPAIGN_REQUESTS_TAB);
+  const senders = readRows_('Senders');
   return tab.rows
     .filter(function (r) { return r.some(function (cell) { return cell !== '' && cell !== null; }); })
     .map(function (r) { return normalizeRequest_(requestRowToObject_(tab.headers, r), senders); })
     .filter(function (r) { return r.submittedAt && r.requesterEmail; })
-    .filter(function (r) { return !mineOnly || String(r.requesterEmail).toLowerCase() === actor; }) // a member sees only their own requests
-    .reverse()
-    .slice(0, CAMPAIGN_REQUESTS_SHOWN)
-    .map(function (r) { r.campaignId = used[r.ref] || ''; return r; });
+    .reverse();
 }
 
 /** Maximum size of an uploaded HTML file the console will take — past Gmail's clip point it is useless anyway. */

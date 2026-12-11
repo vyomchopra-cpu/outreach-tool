@@ -104,6 +104,7 @@ export function createFakeApps(options = {}) {
         const bytes = typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(Array.from(data, (b) => (b < 0 ? b + 256 : b)));
         return { getBytes: () => bytes, getName: () => name || '', getDataAsString: () => bytes.toString('utf8') };
       },
+      base64Encode: (bytes) => Buffer.from(Array.from(bytes, (b) => (b < 0 ? b + 256 : b))).toString('base64'),
       base64Decode: (b64) => Array.from(Buffer.from(b64, 'base64'), (b) => (b > 127 ? b - 256 : b)),
       unzip: (blob) => unzipEntries(Buffer.from(blob.getBytes())).map((e) => ({
         getName: () => e.name, getDataAsString: () => e.data.toString('utf8'), getBytes: () => e.data,
