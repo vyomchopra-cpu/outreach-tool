@@ -2927,6 +2927,40 @@ check('tracking relay (container): a real GIF, only well-formed ids relayed, nev
     if (forwarded.length !== 25) throw new Error('forwards in flight should be capped at 25, got ' + forwarded.length);
   } finally { server.closeAllConnections(); server.close(); }
 });
+
+check('open rate on Home/Campaigns: likely-read opens match the Results tab, automatic opens are not counted as read, and off / nothing-sent are stated honestly', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com')]);
+  app.insert('Campaigns', [w.camp('c1', { track_opens: true }), w.camp('c2', { track_opens: false }), w.camp('c3', { track_opens: true })]);
+  const rec = (c, n) => Array.from({ length: n }, (_, i) => ({ id: `${c}-r${i}`, campaign_id: c, email: `${c}p${i}@example.com`, first_name: 'P', status: 'sent', custom: {} }));
+  app.insert('Recipients', [...rec('c1', 5), ...rec('c2', 2), ...rec('c3', 2)]);
+  const sent = (c, n) => Array.from({ length: n }, (_, i) => ({ id: `${c}-q${i}`, campaign_id: c, recipient_id: `${c}-r${i}`, sender_email: 'asha@moveinsync.com', due_at_utc: now, status: 'sent', sent_at: now }));
+  app.insert('Queue', [...sent('c1', 4), ...sent('c2', 2)]); // c3 has nothing sent yet
+  const ev = (c, r, machine, kind = 'open') => ({ ts: now, kind, campaign_id: c, recipient_id: `${c}-r${r}`, sender_email: 'asha@moveinsync.com', url: '', user_agent: 'x', machine_suspected: machine });
+  app.insert('Tracking', [ev('c1', 0, false), ev('c1', 0, false), ev('c1', 1, 'TRUE'), ev('c1', 2, 'FALSE'), ev('c1', 0, false, 'click'), ev('c2', 0, false), ev('c3', 0, false)]);
+
+  const m = app.call('buildHomeModel_', now);
+  const by = (id) => m.campaigns.find((c) => c.id === id).metrics.opens;
+  const o = by('c1');
+  if (o.state !== 'measured' || o.count !== 2 || o.any !== 3 || o.of !== 4 || o.pct !== 50) throw new Error('c1 opens wrong: ' + JSON.stringify(o));
+  if (o.via !== 'google') throw new Error('with no own tracking address configured the number must say it is counted via the Google address: ' + o.via);
+  // the same number as the Results tab (same rule, same denominator)
+  const r = app.call('campaignResults', 'c1');
+  if (r.rates.humanOpenRate !== o.pct || r.totals.openedHumanUnique !== o.count || r.totals.openedUnique !== o.any) throw new Error('Home and Results disagree: ' + JSON.stringify({ home: o, results: r.rates }));
+  // tracking switched off for the campaign: never a 0%
+  const off = by('c2');
+  if (off.state !== 'unavailable' || /%/.test(JSON.stringify(off)) || !/off/i.test(off.why)) throw new Error('an untracked campaign should say so, not show a rate: ' + JSON.stringify(off));
+  // nothing sent: no division by zero, no fake rate
+  const none = by('c3');
+  if (none.state !== 'measured' || none.of !== 0 || none.pct !== 0) throw new Error('nothing-sent case wrong: ' + JSON.stringify(none));
+  // the opens metric sits beside the others
+  if (Object.keys(m.campaigns[0].metrics).sort().join() !== 'bounces,meetings,opens,replies') throw new Error('metrics keys: ' + Object.keys(m.campaigns[0].metrics));
+  // the page words each state (so a state cannot silently render as blank)
+  const home = readFileSync('admin/ui/Home.html', 'utf8');
+  ['Not counted', 'Nothing sent yet', 'likely read', 'look automatic', 'counted via a Google address'].forEach((txt) => { if (!home.includes(txt)) throw new Error('the Opens tile never says "' + txt + '"'); });
+});
+
 await Promise.all(pendingChecks);
 console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);
 process.exit(fail > 0 ? 1 : 0);

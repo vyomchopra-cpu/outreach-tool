@@ -85,7 +85,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const port = Number(process.env.PORT || 8080);
   const server = createRelay({ gatewayUrl: process.env.GATEWAY_URL || DEFAULT_GATEWAY_URL, log: (m) => console.log(m) });
   server.listen(port, () => console.log('pixel relay listening on ' + port));
-  const stop = () => server.close(() => process.exit(0));
+  // On a stop signal: refuse new connections, drop idle keep-alives so the platform's rollout is not held up, and exit.
+  const stop = () => { server.close(() => process.exit(0)); server.closeIdleConnections(); setTimeout(() => process.exit(0), 10000).unref(); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 }

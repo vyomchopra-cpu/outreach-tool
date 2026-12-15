@@ -67,6 +67,13 @@
 
     // ── rendering ──
     function metricTile(label, m, kind) {
+      if (kind === 'opens') {
+        if (m.state !== 'measured') return '<div class="metric na"><div class="m-label">Opens</div><div class="m-val">Not counted</div><div class="m-note">' + esc(m.why) + '</div></div>';
+        if (!m.of) return '<div class="metric na"><div class="m-label">Opens</div><div class="m-val">—</div><div class="m-note">Nothing sent yet</div></div>';
+        const auto = m.any - m.count;
+        return '<div class="metric"><div class="m-label">Opens</div><div class="m-val">' + m.pct + '%</div><div class="m-note">' + m.count + ' of ' + m.of + ' likely read'
+          + (auto > 0 ? ' · ' + auto + ' more look automatic' : '') + (m.via === 'google' ? ' · counted via a Google address, may miss some' : '') + '</div></div>';
+      }
       if (kind === 'meetings') {
         return '<div class="metric"><div class="m-label">Meetings</div><div class="m-val">' + m.count + '</div><div class="m-note">booked · logged by hand</div></div>';
       }
@@ -80,7 +87,7 @@
         + '<div class="m-note">' + m.count + ' of ' + m.of + (kind === 'bounces' ? ' · limit ' + m.limit + '%' : ' replied') + '</div></div>';
     }
     function metricsHtml(c) {
-      return '<div class="metrics">' + metricTile('Replies', c.metrics.replies, 'replies') + metricTile('Bounces', c.metrics.bounces, 'bounces')
+      return '<div class="metrics">' + metricTile('Opens', c.metrics.opens, 'opens') + metricTile('Replies', c.metrics.replies, 'replies') + metricTile('Bounces', c.metrics.bounces, 'bounces')
         + metricTile('Meetings', c.metrics.meetings, 'meetings') + '</div>';
     }
     window.ui.metricsHtml = metricsHtml; // the Campaigns screen shows the same three tiles

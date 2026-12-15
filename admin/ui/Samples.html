@@ -35,10 +35,16 @@
       bounce_halt: [{ id: 'clean_resume', label: 'Clean & resume' }, { id: 'stop', label: 'Stop campaign' }, { id: 'assign', label: 'Assign' }],
     };
     const metric = {
-      off: { replies: { state: 'unavailable', why: 'Replies can\'t be seen yet' }, bounces: { state: 'unavailable', why: 'Bounces can\'t be seen yet', limit: 3 }, meetings: { state: 'manual', count: 0, why: 'Logged by hand' } },
-      on: function (sent, replied, bounced, meetings) {
+      // opens are counted from the tracking image, so they exist even when replies and bounces cannot be seen
+      off: function (sent, read, any) {
+        const pct = sent ? Math.round((read / sent) * 1000) / 10 : 0;
+        return { opens: { state: 'measured', count: read, any: any, of: sent, pct: pct, via: 'google' },
+          replies: { state: 'unavailable', why: 'Replies can\'t be seen yet' }, bounces: { state: 'unavailable', why: 'Bounces can\'t be seen yet', limit: 3 }, meetings: { state: 'manual', count: 0, why: 'Logged by hand' } };
+      },
+      on: function (sent, replied, bounced, meetings, read, any) {
         const pct = function (n) { return sent ? Math.round((n / sent) * 1000) / 10 : 0; };
-        return { replies: { state: 'measured', count: replied, of: sent, pct: pct(replied) },
+        return { opens: { state: 'measured', count: read, any: any, of: sent, pct: pct(read), via: 'own' },
+          replies: { state: 'measured', count: replied, of: sent, pct: pct(replied) },
           bounces: { state: 'measured', count: bounced, of: sent, pct: pct(bounced), limit: 3, over: pct(bounced) > 3 },
           meetings: { state: 'manual', count: meetings, why: 'Logged by hand' } };
       },
@@ -79,21 +85,21 @@
 
     if (key === 'healthy') {
       const camps = [
-        camp({ name: 'India enterprise — Q1 outreach', status: 'running', statusLabel: 'Sending', people: 600, sent: 348, left: 252, finishesOn: bizday(6), active: true, metrics: metric.on(348, 10, 3, 2), senders: ['asha.rao@moveinsync.com', 'dev.menon@moveinsync.com'] }),
-        camp({ name: 'Q4 customer webinar invite', status: 'completed', statusLabel: 'Finished', people: 412, sent: 412, left: 0, finishesOn: '', metrics: metric.on(412, 18, 3, 5), requester: 'swati.nair@moveinsync.com' }),
-        camp({ name: 'GCC reactivation', status: 'completed', statusLabel: 'Finished', people: 220, sent: 220, left: 0, finishesOn: '', metrics: metric.on(220, 6, 1, 1) }),
+        camp({ name: 'India enterprise — Q1 outreach', status: 'running', statusLabel: 'Sending', people: 600, sent: 348, left: 252, finishesOn: bizday(6), active: true, metrics: metric.on(348, 10, 3, 2, 121, 169), senders: ['asha.rao@moveinsync.com', 'dev.menon@moveinsync.com'] }),
+        camp({ name: 'Q4 customer webinar invite', status: 'completed', statusLabel: 'Finished', people: 412, sent: 412, left: 0, finishesOn: '', metrics: metric.on(412, 18, 3, 5, 180, 262), requester: 'swati.nair@moveinsync.com' }),
+        camp({ name: 'GCC reactivation', status: 'completed', statusLabel: 'Finished', people: 220, sent: 220, left: 0, finishesOn: '', metrics: metric.on(220, 6, 1, 1, 88, 120) }),
       ];
       return base('healthy', [], camps, caps(true), { ready: 3, total: 3 });
     }
 
     if (key === 'midsend') {
-      const camps = [camp({ name: 'India enterprise — Q1 outreach', status: 'running', statusLabel: 'Sending', people: 600, sent: 212, left: 388, finishesOn: bizday(9), active: true, metrics: metric.off, senders: ['asha.rao@moveinsync.com', 'dev.menon@moveinsync.com'] })];
+      const camps = [camp({ name: 'India enterprise — Q1 outreach', status: 'running', statusLabel: 'Sending', people: 600, sent: 212, left: 388, finishesOn: bizday(9), active: true, metrics: metric.off(212, 61, 96), senders: ['asha.rao@moveinsync.com', 'dev.menon@moveinsync.com'] })];
       return base('healthy', [], camps, caps(false), { ready: 2, total: 2 });
     }
 
     if (key === 'halted') {
       const c = camp({ name: 'India enterprise — Q1 outreach', status: 'halted', statusLabel: 'Halted', note: 'Stopped because 3.4% of emails bounced — over the 3% limit.', people: 500, sent: 500, left: 0, active: false,
-        metrics: metric.on(500, 7, 17, 0), problemCount: 1, problem: true });
+        metrics: metric.on(500, 7, 17, 0, 140, 231), problemCount: 1, problem: true });
       const issues = [issue({ kind: 'bounce_halt', severity: 'critical', people: 500, hoursOpen: 2.1, campaignName: c.name,
         summary: '"' + c.name + '" halted: 17 of 500 emails bounced (3.4%)',
         detail: 'Bad addresses include cfo@oldco.example, ops@closed-down.example, and 15 more. Clean the list and resume, or stop it.' })];
@@ -101,7 +107,7 @@
     }
 
     if (key === 'agentdead') {
-      const c = camp({ name: 'India enterprise — Q1 outreach', status: 'running', statusLabel: 'Sending', people: 600, sent: 212, left: 388, finishesOn: bizday(9), active: true, metrics: metric.off,
+      const c = camp({ name: 'India enterprise — Q1 outreach', status: 'running', statusLabel: 'Sending', people: 600, sent: 212, left: 388, finishesOn: bizday(9), active: true, metrics: metric.off(212, 61, 96),
         senders: ['asha.rao@moveinsync.com', 'dev.menon@moveinsync.com'], problemCount: 2, problem: true });
       const issues = [
         issue({ kind: 'agent_dead', severity: 'critical', people: 37, hoursOpen: 3.2, senderEmail: 'asha.rao@moveinsync.com', campaignName: c.name, assignedTo: 'vyom.chopra@moveinsync.com', due: tomorrow,
@@ -115,7 +121,7 @@
     }
 
     // big
-    const c = camp({ name: 'Enterprise reactivation — 2,000 people', status: 'running', statusLabel: 'Sending', people: 2000, sent: 340, left: 1660, finishesOn: bizday(17), active: true, metrics: metric.off,
+    const c = camp({ name: 'Enterprise reactivation — 2,000 people', status: 'running', statusLabel: 'Sending', people: 2000, sent: 340, left: 1660, finishesOn: bizday(17), active: true, metrics: metric.off(340, 88, 140),
       senders: ['asha.rao@moveinsync.com', 'dev.menon@moveinsync.com', 'priya.s@moveinsync.com', 'karan.v@moveinsync.com', 'neha.j@moveinsync.com'], problemCount: 1, problem: true });
     const issues = [issue({ kind: 'optout_check_overdue', severity: 'warn', people: 90, hoursOpen: 26, senderEmail: 'priya.s@moveinsync.com', campaignName: c.name, due: yesterday, assignedTo: 'swati.nair@moveinsync.com', overdue: true,
       summary: 'Opt-out check overdue for Priya S', detail: 'Last checked 26 hours ago. Check Priya S\'s inbox for "stop" replies.' })];

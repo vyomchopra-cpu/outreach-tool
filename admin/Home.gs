@@ -47,7 +47,7 @@ function homeNotices_(caps) {
   return n;
 }
 
-function campaignMetrics_(campaign, recipients, sentCount, sendersByEmail, now) {
+function campaignMetrics_(campaign, recipients, sentCount, sendersByEmail, now, tracking) {
   const pool = String(campaign.sender_pool || '').split(',').filter(Boolean);
   const signalsOn = pool.length > 0 && pool.every(function (e) {
     const s = sendersByEmail[e];
@@ -57,7 +57,30 @@ function campaignMetrics_(campaign, recipients, sentCount, sendersByEmail, now) 
   const bounced = recipients.filter(function (r) { return r.status === 'bounced'; }).length;
   const meetings = recipients.filter(function (r) { return !!r.meeting_at; }).length;
   const bouncePct = pctOf_(bounced, sentCount);
+
+  // Opens come from the tracking image, not from reading anyone's mail, so they do not need the Gmail API. They are a
+  // hint, not proof: Apple Mail and Gmail can load the image with nobody reading, and the gateway flags the ones that
+  // look automatic. "Likely read" counts people with at least one open that is not flagged — the same rule, and the
+  // same denominator (emails sent), as the Results tab, so the two can never disagree.
+  let opens;
+  if (!campaignTracking_(campaign).opens) {
+    opens = { state: 'unavailable', why: 'Open tracking is off for this campaign' };
+  } else {
+    const anyOpen = {};
+    const likelyRead = {};
+    (tracking || []).forEach(function (t) {
+      if (t.kind !== 'open') return;
+      anyOpen[t.recipient_id] = true;
+      const machine = t.machine_suspected === true || String(t.machine_suspected).toUpperCase() === 'TRUE';
+      if (!machine) likelyRead[t.recipient_id] = true;
+    });
+    const read = Object.keys(likelyRead).length;
+    opens = { state: 'measured', count: read, any: Object.keys(anyOpen).length, of: sentCount, pct: pctOf_(read, sentCount),
+      // via our own address, or the Google one (which cannot serve a real image and may miss some opens)
+      via: TRACKING_PIXEL_BASE ? 'own' : 'google' };
+  }
   return {
+    opens: opens,
     replies: signalsOn
       ? { state: 'measured', count: replied, of: sentCount, pct: pctOf_(replied, sentCount) }
       : { state: 'unavailable', why: 'Replies can\'t be seen yet' },
@@ -82,6 +105,7 @@ function buildHomeModel_(now, onlyFor) {
   const ids = {};
   campaigns.forEach(function (c) { ids[c.id] = true; });
   const recipients = readRows_('Recipients', function (r) { return ids[r.campaign_id]; });
+  const tracking = readRows_('Tracking', function (t) { return ids[t.campaign_id]; });
   const queue = readRows_('Queue', function (q) { return ids[q.campaign_id] && isProspectQueueRow_(q); });
   const openIssues = readRows_('Issues', function (i) { return i.state === 'open'; });
   const caps = homeCapabilities_(senders, now);
@@ -126,7 +150,7 @@ function buildHomeModel_(now, onlyFor) {
       id: c.id, name: c.name, status: c.status, statusLabel: STATUS_LABELS[c.status] || c.status, note: c.auto_note || '',
       people: mine.length, sent: sent, left: left, finishesOn: lastDue ? new Date(lastDue).toISOString().slice(0, 10) : '',
       requester: requesterOf_(c), runner: runnerOf_(c), senders: pool,
-      metrics: campaignMetrics_(c, mine, sent, sendersByEmail, now),
+      metrics: campaignMetrics_(c, mine, sent, sendersByEmail, now, tracking.filter(function (t) { return t.campaign_id === c.id; })),
       problemCount: problems.length, problem: problems.length > 0,
       active: ISSUE_ACTIVE_CAMPAIGN_STATUSES.indexOf(c.status) !== -1,
     };
