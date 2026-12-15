@@ -1,0 +1,10 @@
+# Open-tracking pixel relay, for a host whose DNS lives outside Cloudflare (moveinsync.com is on Route 53).
+# Deploy:  cd tracking-relay && npx netlify-cli deploy --prod --dir public
+[build]
+  publish = "public"
+
+[[edge_functions]]
+  path = "/o.gif"
+  function = "pixel"
+
+# Everything except the pixel is a plain 404 page. Nothing here stores or reads data.

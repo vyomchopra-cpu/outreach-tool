@@ -7,9 +7,14 @@
 
 let pass = 0, fail = 0, skip = 0;
 
+const pendingChecks = []; // async checks are awaited before the summary, so an async check can never pass by not running
 function check(name, fn) {
   try {
     const result = fn();
+    if (result && typeof result.then === 'function') {
+      pendingChecks.push(result.then(() => { console.log(`PASS  ${name}`); pass++; }, (e) => { console.log(`FAIL  ${name} — ${e.message}`); fail++; }));
+      return;
+    }
     if (result === 'SKIP') { console.log(`SKIP  ${name}`); skip++; return; }
     console.log(`PASS  ${name}`);
     pass++;
@@ -1177,8 +1182,8 @@ check('tracking: per-campaign flags, safe defaults, and a pixel host that can di
   if (!base) throw new Error('TRACKING_PIXEL_BASE not found');
   if (base[1] && !/^https:\/\/[^?#\s]+$/.test(base[1])) throw new Error('TRACKING_PIXEL_BASE must be https with no query string');
   // The Worker must answer with a real GIF and only relay well-formed ids.
-  const w = readFileSync('tracking-worker/worker.js', 'utf8');
-  if (!/image\/gif/.test(w) || !/\[0-9a-f\]\{32\}/.test(w)) throw new Error('tracking-worker must serve image/gif and validate the id');
+  const w = readFileSync('tracking-relay/netlify/edge-functions/pixel.js', 'utf8');
+  if (!/image\/gif/.test(w) || !/\[0-9a-f\]\{32\}/.test(w)) throw new Error('tracking-relay must serve image/gif and validate the id');
 });
 check('the email shell is a plain, left-aligned message — not a centred newsletter column — and preheader/body survive it', () => {
   const ctx = loadSharedRenderer_();
@@ -2879,5 +2884,30 @@ check('test emails are spread over minutes per sender, and show a real recipient
   });
 });
 
+
+check('tracking relay (Netlify): serves a real GIF, relays only well-formed ids, never fails the image, and points at the live gateway', async () => {
+  const src = readFileSync('tracking-relay/netlify/edge-functions/pixel.js', 'utf8');
+  const cfg = readFileSync('shared/Config.gs', 'utf8');
+  const gw = (cfg.match(/const CENTRAL_WEBAPP_URL\s*=\s*'([^']+)'/) || [])[1];
+  if (!gw || !src.includes(gw)) throw new Error('the relay does not point at CENTRAL_WEBAPP_URL (the gateway the tool actually uses)');
+  const mod = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
+  const forwarded = [];
+  globalThis.fetch = async (u) => { forwarded.push(String(u)); throw new Error('gateway down'); }; // the relay must survive this
+  let pending = Promise.resolve();
+  const ctx = { waitUntil: (p) => { pending = p; } };
+  const good = '0123456789abcdef0123456789abcdef';
+  const r = await mod.default(new Request('https://links.example/o.gif?px=' + good), ctx);
+  await pending;
+  if (r.status !== 200 || r.headers.get('content-type') !== 'image/gif') throw new Error('not a real image: ' + r.status + ' ' + r.headers.get('content-type'));
+  if (!/no-store/.test(r.headers.get('cache-control'))) throw new Error('must not be cacheable, or a second open cannot register');
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  if (String.fromCharCode(...bytes.slice(0, 3)) !== 'GIF') throw new Error('body is not a GIF');
+  if (forwarded.length !== 3 || !forwarded.every((u) => u.startsWith(gw) && u.includes('px=' + good))) throw new Error('a good id should be relayed (with retries) to the gateway: ' + forwarded.join(' '));
+  forwarded.length = 0;
+  ['', 'short', 'ZZZZ' + good.slice(4), good + 'ff', '../../etc'].forEach(async (bad) => { await mod.default(new Request('https://links.example/o.gif?px=' + encodeURIComponent(bad)), ctx); });
+  await new Promise((res) => setTimeout(res, 20));
+  if (forwarded.length) throw new Error('a malformed id was relayed: ' + forwarded.join(' '));
+});
+await Promise.all(pendingChecks);
 console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);
 process.exit(fail > 0 ? 1 : 0);

@@ -6,7 +6,7 @@ Each one unlocks something specific. In the order I would do them:
 |---|---|---|---|---|
 | 1 | Reoon API key | you | 10 min | Auto-release of big lists (verified lists can go without a person pressing "Release the rest") and risky-address skipping |
 | 2 | Gmail API grant | IT | days (waiting) | **Bounce detection** (so the 3% halt can actually fire), **reply detection** (so follow-ups are safe and reply rate is real), one-click unsubscribe headers |
-| 3 | Tracking domain + Cloudflare | you (+ finance for the domain) | 30–60 min | Open tracking served from your own domain as a real image |
+| 3 | One DNS record: `links.moveinsync.com` | IT (about 5 minutes) | same day | Open tracking served from our own subdomain as a real image |
 
 Send #2's message to IT today — it is the one that has to wait on someone else.
 
@@ -58,20 +58,23 @@ Send #2's message to IT today — it is the one that has to wait on someone else
 
 ---
 
-## 3. Tracking domain + Cloudflare (open tracking)
+## 3. Open tracking on `links.moveinsync.com` (one DNS record from IT)
 
-**Why.** Today the open pixel is served from `script.google.com`, which cannot serve a real image (it returns an empty response — the open is logged but the image is "broken") and shows an unbranded host. A small Cloudflare Worker on your own domain serves a real 1×1 GIF, instantly, and forwards each open to the tool. The code is already written (`tracking-worker/`).
+**Why.** Today the open pixel comes from `script.google.com`, which cannot serve a real image (the open is logged but the image is "broken") and shows an unbranded host. A small relay serves a real 1×1 GIF from our own subdomain and passes each open on to the gateway, so there is still one set of numbers.
 
-**What it cannot fix.** Apple Mail and Gmail can fetch the pixel without a person reading. No host fixes that; Results already separates "likely human opens" for this reason.
+**Why a subdomain of `moveinsync.com`, not a separate domain.** The mail is sent from real `@moveinsync.com` mailboxes. A tracking host on the same domain matches the sender, which filters like; an unrelated, unaged domain inside that mail looks like a mismatch. `links.` was checked and has no DNS record. Do not use `go.` (Pardot), `track.` or `t.` (in use).
 
-**Do this**
-1. **Pick the domain.** Recommended: a small *separate* domain used only for tracking, so its reputation can never affect `moveinsync.com`. Avoid names that look like impersonation. (`t.`, `track.` and `go.moveinsync.com` are already used — do not reuse them.)
-2. **Buy it** — cheapest and simplest is **Cloudflare Registrar** (at-cost, around the price of a .com; check the current price). This needs a card and, probably, an expense approval — **I cannot make this purchase**.
-3. **Cloudflare account** (free plan is enough). If you registered the domain there it is already added; otherwise add the domain and change its nameservers at the registrar.
-4. **Deploy the Worker.** In a terminal in `tracking-worker/`: `npx wrangler login` (opens a browser; you click Allow — I never see your password), then put your hostname into `wrangler.toml` under `routes` and run `npx wrangler deploy`. I can run these with you watching; you do the one browser click.
-5. **Check it:** `curl -sI "https://YOUR-HOST/o.gif?px=00000000000000000000000000000000"` must show `200` and `content-type: image/gif`.
-6. **Turn it on:** I set `TRACKING_PIXEL_BASE` in `shared/Config.gs` to `https://YOUR-HOST/o.gif` and redeploy the agent. Mail sent afterwards points at it; nothing already delivered changes. To undo, set it back to empty.
+**Why Netlify and not a Cloudflare Worker.** `moveinsync.com`'s DNS is on AWS Route 53. A Cloudflare Worker needs the domain's DNS on Cloudflare; Netlify only needs one CNAME from outside, then issues the HTTPS certificate itself.
 
-**Cost.** Domain about the price of a .com per year; Cloudflare Workers' free tier allows 100,000 requests a day — far more than this tool will make.
+**State.** The relay is deployed at `moveinsync-links.netlify.app` (Netlify project `moveinsync-links`, account `vyom.chopra@moveinsync.com`) and returns a real GIF today. `links.moveinsync.com` is already attached to that project.
 
-**What I need from you:** the domain name you choose, the purchase approved, and one click of "Allow" when `wrangler login` opens a browser.
+**IT does one thing:** add a CNAME `links` → `moveinsync-links.netlify.app` (TTL 3600) in Route 53. No MX, SPF, DKIM or DMARC change. Netlify then issues the certificate on its own.
+
+**Then:** check `curl -sI "https://links.moveinsync.com/o.gif?px=00000000000000000000000000000000"` shows `200` and `content-type: image/gif`; set `TRACKING_PIXEL_BASE = 'https://links.moveinsync.com/o.gif'` in `shared/Config.gs`, sync, and redeploy the agent. Only mail sent afterwards uses it. To undo, set it back to empty.
+
+**Do not** point mail at the `netlify.app` address for real contacts: a shared hosting name inside mail from your main domain looks wrong to filters, and mail already sent keeps its address forever. Use it only to test on your own inboxes.
+
+**Moving later** (for example to the company's AWS): deploy the same function there, have its certificate for `links.moveinsync.com` ready, then ask IT to change the one CNAME value. Mail already sent keeps working, because it uses the `links.` name.
+
+**What it cannot fix.** Apple Mail and Gmail can fetch the pixel without a person reading. Results already separates "likely human opens" for that reason; a click or a reply is the reliable signal.
+

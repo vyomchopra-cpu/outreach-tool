@@ -199,7 +199,7 @@ const TRACK_CLICKS = false;
  * which works but cannot serve an image: it returns an empty text body, so the
  * open is logged while the recipient's client holds a broken 1x1. Point this at
  * a host we control, on our own subdomain, to serve a real GIF — see
- * tracking-worker/README.md for the Worker that does it and the DNS it needs.
+ * tracking-relay/README.md for the relay that does it (on Netlify, behind links.moveinsync.com) and the one DNS record it needs.
  * Include the path, no query string:  'https://t.example.com/o.gif'
  *
  * Takes effect for sends made after it is changed; mail already delivered keeps
