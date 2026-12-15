@@ -64,7 +64,7 @@ Send #2's message to IT today — it is the one that has to wait on someone else
 
 **Why a subdomain of `moveinsync.com`.** The mail is sent from real `@moveinsync.com` mailboxes; a tracking host on the same domain matches the sender, which filters like. `links.` has no DNS record today. Do not use `go.` (Pardot), `track.` or `t.` (in use).
 
-**Where it runs.** IT does not use Netlify, and the company DNS is on AWS Route 53, so the relay is a container that the platform team runs (DIA). Everything they need — image, port, health check, environment, exposure — is in `tracking-relay/README.md`. The service has no dependencies, stores nothing and holds no secrets. (A trial copy still exists on Netlify as project `moveinsync-links`; it is not wired to anything and should be deleted once the container is live.)
+**Where it runs.** IT does not use Netlify, and the company DNS is on AWS Route 53, so the relay is a container that the platform team runs through DIA — the "Do It All" Slack app; file it with its **DevOps Request** shortcut. Everything they need — image, port, health check, environment, exposure — is in `tracking-relay/README.md`. The service has no dependencies, stores nothing and holds no secrets. (A trial copy still exists on Netlify as project `moveinsync-links`; it is not wired to anything and should be deleted once the container is live.)
 
 **IT does:** build and run the image from `tracking-relay/`, expose it over HTTPS as `links.moveinsync.com`, and add the DNS record that points that name at it. No MX, SPF, DKIM or DMARC change.
 
