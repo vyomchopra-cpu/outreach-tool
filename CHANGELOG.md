@@ -12,6 +12,20 @@ belongs in the commit message and the file it touched, not here.
 
 ---
 
+## [0.21.0] — 2026-12-15
+
+### Fixed
+- **Test emails showed "Sam" and all arrived at once.** A campaign's test emails now use the first real person's name,
+  company and fields (still sent only to the seed inboxes) and are spaced 45-135 seconds apart per sender.
+- **Emails looked like a newsletter.** The shell is now a plain left-aligned 14px message, not a centred 600px column.
+- **Contact files that failed on the heading.** Title rows above the headings, semicolon/tab files and a single
+  unlabelled email column are handled, the error names the headings found, and both upload boxes offer a sample template.
+
+### Added
+- **Self-serve member roles.** A member runs only their own campaigns; their campaigns always need each sender's own approval.
+- **Drive pull-in.** A request's list and email are read straight from its Drive links (read-only, ids taken only from the request).
+- Follow-up rules on the server (not yet reachable from any screen): see docs in admin/FollowUp.gs.
+
 ## [0.20.0] — 2026-12-11 — UI and workflow redesign
 
 No sending rule changed. The first-5 release, 24-hour test send, preflight blocks, ramped caps, 9–5 weekday
