@@ -1,0 +1,16 @@
+{
+  "name": "mis-outreach-pixel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Open-tracking pixel relay: serves a 1x1 GIF and passes each open to the outreach tool's gateway.",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "build": "node --check server.mjs",
+    "test": "node --check server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

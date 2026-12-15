@@ -2,7 +2,8 @@
  * Open-tracking pixel relay — a real 1x1 GIF on a hostname we control, as a small container.
  *
  * GET /o.gif?px=<32 hex>   always answers 200 image/gif at once; a well-formed id is passed to the gateway afterwards
- * GET /healthz             200 "ok" (for the platform's liveness / readiness probe)
+ * GET /healthz             200 "ok" (for the platform's liveness / readiness / startup probes; / answers too)
+ * (any of these also works under a context path the ingress adds, e.g. /pixel/o.gif)
  * anything else            404
  *
  * It holds no secrets and reads no data: the only thing it learns is an opaque id that means something only inside the
@@ -11,7 +12,7 @@
  * forwards are in flight at once (so a flood of made-up ids cannot be turned into a flood at the gateway), and drops
  * an identical id seen again within a few seconds.
  *
- * Configuration (environment): PORT (default 8080), GATEWAY_URL (default: the live gateway).
+ * Configuration (environment): PORT (default 3000), GATEWAY_URL (default: the live gateway).
  * No dependencies — Node's own http and fetch only.
  */
 import http from 'node:http';
@@ -59,8 +60,11 @@ export function createRelay({ gatewayUrl = DEFAULT_GATEWAY_URL, fetchImpl = fetc
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://relay');
-    if (url.pathname === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
-    if (url.pathname === '/o.gif' && (req.method === 'GET' || req.method === 'HEAD')) {
+    // The platform routes a context path to the service (for example /pixel) and may or may not strip it before the
+    // request arrives, so the routes match by their ending: /o.gif, /pixel/o.gif, /healthz, /pixel/healthz all work.
+    const path = url.pathname.replace(/\/+$/, '');
+    if (path === '' || path.endsWith('/healthz')) { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
+    if (path.endsWith('/o.gif') && (req.method === 'GET' || req.method === 'HEAD')) {
       const id = url.searchParams.get('px') || '';
       if (shouldRelay(id)) forwardOpen(id); // not awaited: the image goes out now
       res.writeHead(200, {
@@ -82,7 +86,7 @@ export function createRelay({ gatewayUrl = DEFAULT_GATEWAY_URL, fetchImpl = fetc
 
 // Run only when started directly (node server.mjs), not when imported by a test.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const port = Number(process.env.PORT || 8080);
+  const port = Number(process.env.PORT || 3000); // 3000 is the platform's default container port for a Node service
   const server = createRelay({ gatewayUrl: process.env.GATEWAY_URL || DEFAULT_GATEWAY_URL, log: (m) => console.log(m) });
   server.listen(port, () => console.log('pixel relay listening on ' + port));
   // On a stop signal: refuse new connections, drop idle keep-alives so the platform's rollout is not held up, and exit.

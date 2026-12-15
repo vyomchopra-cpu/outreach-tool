@@ -2916,8 +2916,19 @@ check('tracking relay (container): a real GIF, only well-formed ids relayed, nev
     for (const bad of ['', 'short', 'ZZZZ' + good.slice(4), good + 'ff', '../../etc/passwd']) { await get('/o.gif?px=' + encodeURIComponent(bad)); }
     await settle();
     if (forwarded.length) throw new Error('a malformed id was relayed: ' + forwarded.join(' '));
-    if ((await get('/healthz')).status !== 200) throw new Error('no health endpoint for the platform');
+    if ((await get('/healthz')).status !== 200 || (await get('/')).status !== 200) throw new Error('no health endpoint for the platform (/healthz and / should both answer 200)');
     if ((await get('/admin')).status !== 404 || (await get('/o.gif?px=' + good, 'POST')).status !== 404) throw new Error('only GET/HEAD of the pixel and /healthz should answer');
+    // the platform routes a context path and may or may not strip it: both forms must work
+    if ((await get('/pixel/healthz')).status !== 200) throw new Error('/pixel/healthz should answer (context path not stripped)');
+    forwarded.length = 0;
+    const ctxId = 'fedcba9876543210fedcba9876543210';
+    const ctx = await get('/pixel/o.gif?px=' + ctxId);
+    await settle();
+    if (ctx.status !== 200 || ctx.headers['content-type'] !== 'image/gif' || !forwarded.some((u) => u.includes('px=' + ctxId))) throw new Error('/pixel/o.gif should serve the image and relay the id');
+    const relaySrc = readFileSync('tracking-relay/server.mjs', 'utf8');
+    if (!/process\.env\.PORT \|\| 3000/.test(relaySrc)) throw new Error('the default port should be 3000, the platform\'s Node default');
+    const pkg = JSON.parse(readFileSync('tracking-relay/package.json', 'utf8'));
+    if (pkg.scripts.start !== 'node server.mjs' || !pkg.scripts.build) throw new Error('package.json needs start and build scripts for a Node central build');
     const head = await get('/o.gif', 'HEAD');
     if (head.status !== 200 || head.body.length) throw new Error('HEAD should return the headers and no body');
     // a flood of made-up (but well-formed) ids cannot become a flood at the gateway
