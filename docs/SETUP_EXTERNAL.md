@@ -6,7 +6,7 @@ Each one unlocks something specific. In the order I would do them:
 |---|---|---|---|---|
 | 1 | Reoon API key | you | 10 min | Auto-release of big lists (verified lists can go without a person pressing "Release the rest") and risky-address skipping |
 | 2 | Gmail API grant | IT | days (waiting) | **Bounce detection** (so the 3% halt can actually fire), **reply detection** (so follow-ups are safe and reply rate is real), one-click unsubscribe headers |
-| 3 | One DNS record: `links.moveinsync.com` | IT (about 5 minutes) | same day | Open tracking served from our own subdomain as a real image |
+| 3 | Run the tracking container and add `links.moveinsync.com` | IT / platform team (DIA) | same day once they have the image | Open tracking served from our own subdomain as a real image |
 
 Send #2's message to IT today — it is the one that has to wait on someone else.
 
@@ -58,23 +58,17 @@ Send #2's message to IT today — it is the one that has to wait on someone else
 
 ---
 
-## 3. Open tracking on `links.moveinsync.com` (one DNS record from IT)
+## 3. Open tracking on `links.moveinsync.com` (a container run by IT)
 
 **Why.** Today the open pixel comes from `script.google.com`, which cannot serve a real image (the open is logged but the image is "broken") and shows an unbranded host. A small relay serves a real 1×1 GIF from our own subdomain and passes each open on to the gateway, so there is still one set of numbers.
 
-**Why a subdomain of `moveinsync.com`, not a separate domain.** The mail is sent from real `@moveinsync.com` mailboxes. A tracking host on the same domain matches the sender, which filters like; an unrelated, unaged domain inside that mail looks like a mismatch. `links.` was checked and has no DNS record. Do not use `go.` (Pardot), `track.` or `t.` (in use).
+**Why a subdomain of `moveinsync.com`.** The mail is sent from real `@moveinsync.com` mailboxes; a tracking host on the same domain matches the sender, which filters like. `links.` has no DNS record today. Do not use `go.` (Pardot), `track.` or `t.` (in use).
 
-**Why Netlify and not a Cloudflare Worker.** `moveinsync.com`'s DNS is on AWS Route 53. A Cloudflare Worker needs the domain's DNS on Cloudflare; Netlify only needs one CNAME from outside, then issues the HTTPS certificate itself.
+**Where it runs.** IT does not use Netlify, and the company DNS is on AWS Route 53, so the relay is a container that the platform team runs (DIA). Everything they need — image, port, health check, environment, exposure — is in `tracking-relay/README.md`. The service has no dependencies, stores nothing and holds no secrets. (A trial copy still exists on Netlify as project `moveinsync-links`; it is not wired to anything and should be deleted once the container is live.)
 
-**State.** The relay is deployed at `moveinsync-links.netlify.app` (Netlify project `moveinsync-links`, account `vyom.chopra@moveinsync.com`) and returns a real GIF today. `links.moveinsync.com` is already attached to that project.
-
-**IT does one thing:** add a CNAME `links` → `moveinsync-links.netlify.app` (TTL 3600) in Route 53. No MX, SPF, DKIM or DMARC change. Netlify then issues the certificate on its own.
+**IT does:** build and run the image from `tracking-relay/`, expose it over HTTPS as `links.moveinsync.com`, and add the DNS record that points that name at it. No MX, SPF, DKIM or DMARC change.
 
 **Then:** check `curl -sI "https://links.moveinsync.com/o.gif?px=00000000000000000000000000000000"` shows `200` and `content-type: image/gif`; set `TRACKING_PIXEL_BASE = 'https://links.moveinsync.com/o.gif'` in `shared/Config.gs`, sync, and redeploy the agent. Only mail sent afterwards uses it. To undo, set it back to empty.
-
-**Do not** point mail at the `netlify.app` address for real contacts: a shared hosting name inside mail from your main domain looks wrong to filters, and mail already sent keeps its address forever. Use it only to test on your own inboxes.
-
-**Moving later** (for example to the company's AWS): deploy the same function there, have its certificate for `links.moveinsync.com` ready, then ask IT to change the one CNAME value. Mail already sent keeps working, because it uses the `links.` name.
 
 **What it cannot fix.** Apple Mail and Gmail can fetch the pixel without a person reading. Results already separates "likely human opens" for that reason; a click or a reply is the reliable signal.
 

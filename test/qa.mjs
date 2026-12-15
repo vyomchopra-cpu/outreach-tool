@@ -1182,7 +1182,7 @@ check('tracking: per-campaign flags, safe defaults, and a pixel host that can di
   if (!base) throw new Error('TRACKING_PIXEL_BASE not found');
   if (base[1] && !/^https:\/\/[^?#\s]+$/.test(base[1])) throw new Error('TRACKING_PIXEL_BASE must be https with no query string');
   // The Worker must answer with a real GIF and only relay well-formed ids.
-  const w = readFileSync('tracking-relay/netlify/edge-functions/pixel.js', 'utf8');
+  const w = readFileSync('tracking-relay/server.mjs', 'utf8');
   if (!/image\/gif/.test(w) || !/\[0-9a-f\]\{32\}/.test(w)) throw new Error('tracking-relay must serve image/gif and validate the id');
 });
 check('the email shell is a plain, left-aligned message — not a centred newsletter column — and preheader/body survive it', () => {
@@ -2885,28 +2885,47 @@ check('test emails are spread over minutes per sender, and show a real recipient
 });
 
 
-check('tracking relay (Netlify): serves a real GIF, relays only well-formed ids, never fails the image, and points at the live gateway', async () => {
-  const src = readFileSync('tracking-relay/netlify/edge-functions/pixel.js', 'utf8');
+check('tracking relay (container): a real GIF, only well-formed ids relayed, never fails the image, capped, and pointed at the live gateway', async () => {
   const cfg = readFileSync('shared/Config.gs', 'utf8');
   const gw = (cfg.match(/const CENTRAL_WEBAPP_URL\s*=\s*'([^']+)'/) || [])[1];
-  if (!gw || !src.includes(gw)) throw new Error('the relay does not point at CENTRAL_WEBAPP_URL (the gateway the tool actually uses)');
-  const mod = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
+  const { createRelay, DEFAULT_GATEWAY_URL } = await import('../tracking-relay/server.mjs');
+  if (!gw || DEFAULT_GATEWAY_URL !== gw) throw new Error('the relay does not point at CENTRAL_WEBAPP_URL (the gateway the tool actually uses)');
+  const http = await import('node:http');
   const forwarded = [];
-  globalThis.fetch = async (u) => { forwarded.push(String(u)); throw new Error('gateway down'); }; // the relay must survive this
-  let pending = Promise.resolve();
-  const ctx = { waitUntil: (p) => { pending = p; } };
-  const good = '0123456789abcdef0123456789abcdef';
-  const r = await mod.default(new Request('https://links.example/o.gif?px=' + good), ctx);
-  await pending;
-  if (r.status !== 200 || r.headers.get('content-type') !== 'image/gif') throw new Error('not a real image: ' + r.status + ' ' + r.headers.get('content-type'));
-  if (!/no-store/.test(r.headers.get('cache-control'))) throw new Error('must not be cacheable, or a second open cannot register');
-  const bytes = new Uint8Array(await r.arrayBuffer());
-  if (String.fromCharCode(...bytes.slice(0, 3)) !== 'GIF') throw new Error('body is not a GIF');
-  if (forwarded.length !== 3 || !forwarded.every((u) => u.startsWith(gw) && u.includes('px=' + good))) throw new Error('a good id should be relayed (with retries) to the gateway: ' + forwarded.join(' '));
-  forwarded.length = 0;
-  ['', 'short', 'ZZZZ' + good.slice(4), good + 'ff', '../../etc'].forEach(async (bad) => { await mod.default(new Request('https://links.example/o.gif?px=' + encodeURIComponent(bad)), ctx); });
-  await new Promise((res) => setTimeout(res, 20));
-  if (forwarded.length) throw new Error('a malformed id was relayed: ' + forwarded.join(' '));
+  let hang = false;
+  const fetchImpl = async (u) => { forwarded.push(String(u)); if (hang) return new Promise(() => {}); throw new Error('gateway down'); }; // the relay must survive both
+  const server = createRelay({ gatewayUrl: gw, fetchImpl });
+  await new Promise((r) => server.listen(0, r));
+  const port = server.address().port;
+  const get = (path, method = 'GET') => new Promise((res, rej) => {
+    const rq = http.request({ port, path, method }, (r) => { const parts = []; r.on('data', (d) => parts.push(d)); r.on('end', () => res({ status: r.statusCode, headers: r.headers, body: Buffer.concat(parts) })); });
+    rq.on('error', rej); rq.end();
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 60));
+  try {
+    const good = '0123456789abcdef0123456789abcdef';
+    const r = await get('/o.gif?px=' + good);
+    if (r.status !== 200 || r.headers['content-type'] !== 'image/gif') throw new Error('not a real image: ' + r.status + ' ' + r.headers['content-type']);
+    if (!/no-store/.test(r.headers['cache-control'])) throw new Error('must not be cacheable, or a second open cannot register');
+    if (r.body.slice(0, 3).toString() !== 'GIF') throw new Error('body is not a GIF');
+    await settle();
+    if (forwarded.length !== 3 || !forwarded.every((u) => u.startsWith(gw) && u.includes('px=' + good))) throw new Error('a good id should be relayed (3 tries) to the gateway: ' + forwarded.join(' '));
+    await get('/o.gif?px=' + good); await settle();
+    if (forwarded.length !== 3) throw new Error('the same id seen again within seconds should not be relayed twice');
+    forwarded.length = 0;
+    for (const bad of ['', 'short', 'ZZZZ' + good.slice(4), good + 'ff', '../../etc/passwd']) { await get('/o.gif?px=' + encodeURIComponent(bad)); }
+    await settle();
+    if (forwarded.length) throw new Error('a malformed id was relayed: ' + forwarded.join(' '));
+    if ((await get('/healthz')).status !== 200) throw new Error('no health endpoint for the platform');
+    if ((await get('/admin')).status !== 404 || (await get('/o.gif?px=' + good, 'POST')).status !== 404) throw new Error('only GET/HEAD of the pixel and /healthz should answer');
+    const head = await get('/o.gif', 'HEAD');
+    if (head.status !== 200 || head.body.length) throw new Error('HEAD should return the headers and no body');
+    // a flood of made-up (but well-formed) ids cannot become a flood at the gateway
+    hang = true; forwarded.length = 0;
+    for (let i = 0; i < 60; i++) await get('/o.gif?px=' + i.toString(16).padStart(32, 'a'));
+    await settle();
+    if (forwarded.length !== 25) throw new Error('forwards in flight should be capped at 25, got ' + forwarded.length);
+  } finally { server.closeAllConnections(); server.close(); }
 });
 await Promise.all(pendingChecks);
 console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);

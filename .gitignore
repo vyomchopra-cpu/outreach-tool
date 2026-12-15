@@ -13,3 +13,6 @@ gateway/Store.gs
 # Never commit — OAuth tokens, even short-lived ones
 .token_tmp
 *.token_tmp
+
+# local build output from hosting CLIs
+.netlify/
