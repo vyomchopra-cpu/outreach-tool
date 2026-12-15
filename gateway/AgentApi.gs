@@ -427,7 +427,11 @@ function isSyntheticRecipientId_(recipientId) {
  * same placeholder values the admin console's preview uses — if a merge tag
  * would break for a prospect, it breaks here too, which is the point.
  */
-function syntheticSeedRecipient_(recipientId) {
+function syntheticSeedRecipient_(recipientId, campaignId) {
+  // A campaign's own test emails show what a real recipient will see: they take the name, company and fields of the
+  // campaign's first real person (the mail still goes only to our seed inbox). Only when there is nobody yet — or for a
+  // one-off test send, which has no list — do they fall back to the placeholder "Sam".
+  const first = campaignId ? readRows_('Recipients', function (r) { return r.campaign_id === campaignId; })[0] : null;
   return {
     id: recipientId,
     campaign_id: '',
@@ -435,12 +439,12 @@ function syntheticSeedRecipient_(recipientId) {
     // length, but slicing a hard-coded one would silently mangle the address
     // if that ever stops being true.
     email: recipientId.slice(recipientId.indexOf(':') + 1),
-    first_name: 'Sam',
-    last_name: 'Prospect',
-    company: 'Example Corp',
-    title: 'VP Engineering',
+    first_name: first ? first.first_name : 'Sam',
+    last_name: first ? first.last_name : 'Prospect',
+    company: first ? first.company : 'Example Corp',
+    title: first ? first.title : 'VP Engineering',
     recipient_tz: '',
-    custom: {},
+    custom: first ? (first.custom || {}) : {},
     assigned_sender: '',
     status: 'queued',
     status_reason: '',
@@ -542,7 +546,7 @@ function hydrateDueJob_(q) {
   if (campaign.status !== TEST_CAMPAIGN_STATUS
     && (isClosedCampaignStatus_(campaign.status) || campaign.status === CAMPAIGN_STATUS.paused)) return null;
 
-  const recipient = isSynthetic ? syntheticSeedRecipient_(q.recipient_id) : findRow_('Recipients', q.recipient_id);
+  const recipient = isSynthetic ? syntheticSeedRecipient_(q.recipient_id, isSeedRecipientId_(q.recipient_id) ? q.campaign_id : '') : findRow_('Recipients', q.recipient_id);
   if (!recipient) return null;
 
   // Suppression is skipped ONLY for seeds, which go to SEED_MAILBOXES — a

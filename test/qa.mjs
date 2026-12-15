@@ -1180,16 +1180,16 @@ check('tracking: per-campaign flags, safe defaults, and a pixel host that can di
   const w = readFileSync('tracking-worker/worker.js', 'utf8');
   if (!/image\/gif/.test(w) || !/\[0-9a-f\]\{32\}/.test(w)) throw new Error('tracking-worker must serve image/gif and validate the id');
 });
-check('the email shell is a readable, Outlook-safe column, and preheader/body survive it', () => {
+check('the email shell is a plain, left-aligned message — not a centred newsletter column — and preheader/body survive it', () => {
   const ctx = loadSharedRenderer_();
   const out = ctx.render_('<p>Hi {{firstName}}</p>', { first_name: 'Sam', custom: {} }, {}, { preheader: 'Preview line' });
   const h = out.html;
   if (!/lang="en"/.test(h)) throw new Error('no lang attribute');
-  if (!/max-width:600px/.test(h)) throw new Error('no 600px reading column');
-  if (!/<!--\[if mso\]>/.test(h)) throw new Error('no Outlook ghost table — Word ignores max-width');
+  if (/max-width\s*:\s*600|<table|align="center"|margin:0 auto|mis-pad|background-color/i.test(h)) throw new Error('the shell is a designed column again — it should read like typed mail');
+  if (!/font-family:Arial/.test(h) || !/font-size:14px/.test(h)) throw new Error('body type should be ordinary 14px sans-serif');
   if (!/x-apple-disable-message-reformatting/.test(h)) throw new Error('missing the Apple reformatting guard');
   if (!/Hi Sam/.test(h) || !/Preview line/.test(h)) throw new Error('body or preheader missing from the shell');
-  if (!/font-size:15px/.test(h)) throw new Error('body type is below 15px');
+  if (h.indexOf('Preview line') > h.indexOf('Hi Sam')) throw new Error('the hidden preheader must come first in the body');
   if (/Preview line/.test(out.text)) throw new Error('preheader leaked into the plain-text part');
 });
 check('preflight blocks unfilled template placeholders and keeps inbox-quality lint advisory', () => {
@@ -1923,7 +1923,7 @@ check('GATE: only five go first, and the rest wait for a release', () => {
   w.app.insert('Senders', [w.sender('a@moveinsync.com')]);
   w.app.insert('Delegations', [{ id: 'd', requested_by: 'a@moveinsync.com', delegator_email: 'a@moveinsync.com', status: 'approved', approval_mode: 'blanket' }]);
   w.app.insert('Campaigns', [w.camp('c1', { status: 'preflight_passed', sender_pool: 'a@moveinsync.com', subject: 'Hi {{firstName}}', preheader: 'p',
-    body_source: '<p>Hi {{firstName}}</p><p>{{unsubscribe}}</p>', seed_passed_at: w.now })]);
+    body_source: '<p>Hi {{firstName}}</p><p>{{unsubscribe}}</p>', seed_passed_at: new Date() })]); // the real clock: launch compares it with Date.now()
   w.app.insert('Recipients', Array.from({ length: 30 }, (_, i) => ({ id: 'c1-r' + i, campaign_id: 'c1', email: `p${i}@example.com`, first_name: 'P', last_name: 'X', company: 'C',
     title: 'T', assigned_sender: 'a@moveinsync.com', status: 'queued', custom: {} })));
   w.app.call('launchCampaignCanary', 'c1');
@@ -2846,6 +2846,37 @@ check('contact files: the sample template\'s headings are all ones the importer 
   const got = m[1].split(',').map((h) => app.call('canonicalCsvColumn_', h));
   if (got.join() !== 'email,first_name,last_name,company,title') throw new Error('template headings are not understood: ' + got.join());
   ['NewCampaign', 'Lists'].forEach((f) => { if (!/ui\.downloadSampleList/.test(readFileSync(`admin/ui/${f}.html`, 'utf8'))) throw new Error(f + ' does not offer the template'); });
+});
+
+
+check('test emails are spread over minutes per sender, and show a real recipient\'s details instead of the placeholder "Sam"', () => {
+  const w = autoWorld_({ senders: [ADMIN_USER, 'asha@moveinsync.com'], people: 6 });
+  w.start(); w.advance();
+  const seeds = w.seeds();
+  if (seeds.length < 4) throw new Error('expected test emails from both senders to several inboxes, got ' + seeds.length);
+  const by = {};
+  seeds.forEach((q) => { (by[q.sender_email] = by[q.sender_email] || []).push(new Date(q.due_at_utc).getTime()); });
+  if (Object.keys(by).length !== 2) throw new Error('both senders should send a test');
+  Object.keys(by).forEach((sender) => {
+    const ts = by[sender].sort((a, b) => a - b);
+    if (ts.length < 2) throw new Error('only one test inbox is configured, so spreading cannot be checked');
+    for (let i = 1; i < ts.length; i++) {
+      const gap = ts[i] - ts[i - 1];
+      if (gap < 44000 || gap > 136000) throw new Error(`${sender}: test emails ${i - 1}→${i} are ${Math.round(gap / 1000)}s apart, expected 45–135s (a burst reads as a blast)`);
+    }
+  });
+  const firsts = Object.values(by).map((ts) => ts[0]);
+  if (Math.max(...firsts) - Math.min(...firsts) > 5000) throw new Error('different senders should start their tests together');
+
+  // the gateway fills a campaign's test email from the campaign's first real person
+  const g = createFakeApps({ project: 'gateway' }); g.bootstrap();
+  g.insert('Recipients', [{ id: 'c1-r1', campaign_id: 'c1', email: 'ann@example.com', first_name: 'Ann', last_name: 'Lee', company: 'Acme', title: 'CTO', custom: { Region: 'South' } }]);
+  const real = g.call('syntheticSeedRecipient_', 'seed:me@x.com', 'c1');
+  if (real.first_name !== 'Ann' || real.company !== 'Acme' || real.custom.Region !== 'South') throw new Error('the test email did not use the real recipient: ' + JSON.stringify(real));
+  if (real.email !== 'me@x.com') throw new Error('the test email must still go to the seed inbox, not to the real person: ' + real.email);
+  [['seed:me@x.com', ''], ['seed:me@x.com', 'c9']].forEach(([id, camp]) => {
+    if (g.call('syntheticSeedRecipient_', id, camp).first_name !== 'Sam') throw new Error('with no real recipient the placeholder should be used');
+  });
 });
 
 console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);

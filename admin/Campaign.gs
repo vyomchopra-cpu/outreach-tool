@@ -247,6 +247,10 @@ function enqueueSeedSend(campaignId) {
  * each person's own account has to be proven to work, not just the first one's.
  * Returns the run tag that identifies this batch of test rows.
  */
+/** The gap between one sender's consecutive test emails: 45–135 seconds, so five mailboxes take about six minutes. */
+const SEED_GAP_MIN_MS = 45 * 1000;
+const SEED_GAP_MAX_MS = 135 * 1000;
+
 function enqueueSeedSend_(campaignId, actor, allSenders) {
   const campaign = getCampaign_noAuth_(campaignId);
   const senderPool = (campaign.sender_pool || '').split(',').filter(Boolean);
@@ -261,12 +265,17 @@ function enqueueSeedSend_(campaignId, actor, allSenders) {
   const runTag = Utilities.getUuid().split('-')[0];
   const senders = allSenders ? senderPool : [senderPool[0]];
   const rows = [];
+  const start = Date.now();
   senders.forEach(function (sender, si) {
+    // Spread each sender's test emails over a few minutes instead of firing them all in one burst — a burst of
+    // identical mail to a dozen inboxes in the same second is exactly what a spam filter reads as a blast.
+    let offsetMs = 0;
     SEED_MAILBOXES.forEach(function (seedEmail, i) {
       const id = campaignId + '-seed-' + runTag + '-' + si + '-' + i;
+      if (i > 0) offsetMs += SEED_GAP_MIN_MS + Math.floor(Math.random() * (SEED_GAP_MAX_MS - SEED_GAP_MIN_MS));
       rows.push({
         id: id, campaign_id: campaignId, recipient_id: SEED_PREFIX + seedEmail, sender_email: sender,
-        due_at_utc: new Date(), status: 'pending', attempts: 0, idempotency_key: id,
+        due_at_utc: new Date(start + offsetMs), status: 'pending', attempts: 0, idempotency_key: id,
         sent_message_id: '', sent_at: '', error: '',
       });
     });
