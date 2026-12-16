@@ -136,7 +136,7 @@ function followUpOptions_(campaign, actor, role, now) {
   const audience = followUpAudience_(campaign, now);
   out.excluded = audience.excluded;
   out.segments = Object.keys(FOLLOWUP_SEGMENTS).map(function (id) { return { id: id, label: FOLLOWUP_SEGMENTS[id], count: followUpPick_(audience.people, id).length }; });
-  if (audience.earliest) out.earliestOn = new Date(audience.earliest).toISOString().slice(0, 10);
+  if (audience.earliest) out.earliestOn = localDate_(new Date(audience.earliest));
   if (audience.people.length === 0) {
     const e = audience.excluded;
     out.reason = e.tooRecent ? 'Everyone was emailed less than ' + FOLLOWUP_MIN_DAYS + ' days ago. The earliest follow-up is ' + (out.earliestOn || 'in a few days') + '.'

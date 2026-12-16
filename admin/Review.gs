@@ -103,7 +103,7 @@ function reviewDraft_(input, actor, now, role) {
     if (input.listId) {
       estimate = estimateForSelection_(input.listId, pool);
       const finish = businessDayOffset_(now, Math.max(0, estimate.businessDays - 1));
-      estimate.finishesOn = finish.toISOString().slice(0, 10);
+      estimate.finishesOn = localDate_(finish);
       const capLines = estimate.perSender.map(function (p) { return p.email.split('@')[0] + ': ' + p.people + ' (' + p.businessDays + ' day' + (p.businessDays === 1 ? '' : 's') + ')'; });
       add('schedule', 'ok', 'Takes about ' + estimate.businessDays + ' working day' + (estimate.businessDays === 1 ? '' : 's') + ', finishing around ' + estimate.finishesOn
         + ' (each sender can send 10–20 a day while their account warms up) — ' + capLines.join(' · '));

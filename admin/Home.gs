@@ -109,7 +109,7 @@ function buildHomeModel_(now, onlyFor) {
   const queue = readRows_('Queue', function (q) { return ids[q.campaign_id] && isProspectQueueRow_(q); });
   const openIssues = readRows_('Issues', function (i) { return i.state === 'open'; });
   const caps = homeCapabilities_(senders, now);
-  const todayIso = now.toISOString().slice(0, 10);
+  const todayIso = localDate_(now);
 
   const issues = openIssues.map(function (i) {
     const hoursOpen = hoursBetween_(i.opened_at, now);

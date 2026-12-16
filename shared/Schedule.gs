@@ -51,6 +51,15 @@ function businessDayOffset_(startDate, offsetDays) {
   return d;
 }
 
+/**
+ * A date as YYYY-MM-DD in the script's own time zone (India). Never use toISOString() for a calendar date: it converts
+ * to UTC first, so midnight on a Monday in India is formatted as the Sunday before it.
+ */
+function localDate_(date) {
+  const two = function (n) { return (n < 10 ? '0' : '') + n; };
+  return date.getFullYear() + '-' + two(date.getMonth() + 1) + '-' + two(date.getDate());
+}
+
 function addDays_(date, n) {
   const d = new Date(date.getTime());
   d.setDate(d.getDate() + n);

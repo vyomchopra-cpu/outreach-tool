@@ -5,6 +5,8 @@
  * is implemented. A stub reports SKIP, not PASS — never fake a pass.
  */
 
+process.env.TZ = 'Asia/Kolkata'; // the Apps Script projects run in India time; date tests must not depend on the machine's zone
+
 let pass = 0, fail = 0, skip = 0;
 
 const pendingChecks = []; // async checks are awaited before the summary, so an async check can never pass by not running
@@ -2970,6 +2972,17 @@ check('open rate on Home/Campaigns: likely-read opens match the Results tab, aut
   // the page words each state (so a state cannot silently render as blank)
   const home = readFileSync('admin/ui/Home.html', 'utf8');
   ['Not counted', 'Nothing sent yet', 'likely read', 'look automatic', 'counted via a Google address'].forEach((txt) => { if (!home.includes(txt)) throw new Error('the Opens tile never says "' + txt + '"'); });
+});
+
+
+check('calendar dates shown to people are India dates, never a UTC day early (a Monday finish must not read as Sunday)', () => {
+  const { app } = memberWorld_();
+  const friday = new Date(2026, 11, 18, 14, 0, 0); // Fri 18 Dec 2026, India time
+  const got = [0, 1, 2, 5].map((n) => app.call('localDate_', app.call('businessDayOffset_', friday, n)));
+  if (got.join() !== '2026-12-18,2026-12-21,2026-12-22,2026-12-25') throw new Error('wrong working days: ' + got.join());
+  if (app.call('localDate_', new Date(2026, 11, 21, 0, 30, 0)) !== '2026-12-21') throw new Error('just after midnight is still that day');
+  const review = readFileSync('admin/Review.gs', 'utf8');
+  if (!/finishesOn = localDate_\(finish\)/.test(review)) throw new Error('the Checks screen formats the finish date in UTC again');
 });
 
 await Promise.all(pendingChecks);
