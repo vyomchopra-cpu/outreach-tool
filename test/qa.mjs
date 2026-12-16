@@ -2890,6 +2890,7 @@ check('test emails are spread over minutes per sender, and show a real recipient
 check('tracking relay (container): a real GIF, only well-formed ids relayed, never fails the image, capped, and pointed at the live gateway', async () => {
   const cfg = readFileSync('shared/Config.gs', 'utf8');
   const gw = (cfg.match(/const CENTRAL_WEBAPP_URL\s*=\s*'([^']+)'/) || [])[1];
+  process.env.RELAY_NO_LISTEN = '1'; // importing it must not open a port inside the test run
   const { createRelay, DEFAULT_GATEWAY_URL } = await import('../tracking-relay/server.mjs');
   if (!gw || DEFAULT_GATEWAY_URL !== gw) throw new Error('the relay does not point at CENTRAL_WEBAPP_URL (the gateway the tool actually uses)');
   const http = await import('node:http');
@@ -2983,6 +2984,22 @@ check('calendar dates shown to people are India dates, never a UTC day early (a 
   if (app.call('localDate_', new Date(2026, 11, 21, 0, 30, 0)) !== '2026-12-21') throw new Error('just after midnight is still that day');
   const review = readFileSync('admin/Review.gs', 'utf8');
   if (!/finishesOn = localDate_\(finish\)/.test(review)) throw new Error('the Checks screen formats the finish date in UTC again');
+});
+
+
+check('tracking relay listens when a process manager loads it from a wrapper (the platform runs it under PM2), not only when launched directly', async () => {
+  const { spawn } = await import('node:child_process');
+  const env = { ...process.env, PORT: '0' };
+  delete env.RELAY_NO_LISTEN;
+  // loaded indirectly, as PM2's wrapper does: process.argv[1] is not server.mjs
+  const child = spawn(process.execPath, ['--input-type=module', '-e', "await import('./tracking-relay/server.mjs')"], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { out += d; });
+  try {
+    for (let i = 0; i < 60 && !/listening on/.test(out); i++) await new Promise((r) => setTimeout(r, 50));
+    if (!/listening on/.test(out)) throw new Error('loaded through a wrapper, the relay never started listening: ' + (out || '(no output)'));
+  } finally { child.kill('SIGKILL'); }
 });
 
 await Promise.all(pendingChecks);

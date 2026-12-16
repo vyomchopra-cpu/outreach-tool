@@ -16,7 +16,6 @@
  * No dependencies — Node's own http and fetch only.
  */
 import http from 'node:http';
-import { pathToFileURL } from 'node:url';
 
 export const DEFAULT_GATEWAY_URL = 'https://script.google.com/macros/s/AKfycbyLM5Wyr9S_isiYbk1MPMKT3XMzjgg9r6pXBXKIQhbz7xlnScOVZwnaK14jX9DZTunA/exec';
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
@@ -84,8 +83,10 @@ export function createRelay({ gatewayUrl = DEFAULT_GATEWAY_URL, fetchImpl = fetc
   return server;
 }
 
-// Run only when started directly (node server.mjs), not when imported by a test.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Listen unless a test is importing this file (it sets RELAY_NO_LISTEN). Deliberately NOT "was this file launched
+// directly?": process managers load the app from their own wrapper — the platform's Node image runs it under PM2 — so
+// that check is false there, the process shows as online, and nothing ever listens.
+if (!process.env.RELAY_NO_LISTEN) {
   const port = Number(process.env.PORT || 3000); // 3000 is the platform's default container port for a Node service
   const server = createRelay({ gatewayUrl: process.env.GATEWAY_URL || DEFAULT_GATEWAY_URL, log: (m) => console.log(m) });
   server.listen(port, () => console.log('pixel relay listening on ' + port));
