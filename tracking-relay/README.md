@@ -37,7 +37,7 @@ DIA refreshes its repository list hourly, so a new repository can take up to an 
 | Mode | New Service |
 | Service Name | `mis-outreach-pixel` (lowercase letters and hyphens only — no digits) |
 | App Type | Node (backend) |
-| Node Version | 20 |
+| Node Version | 22 (DIA builds 18 and 22 for PROD; it cannot build 16, 20 or 24) |
 | Entry Point File | `server.mjs` |
 | Target Environment / Region | PROD / Singapore (`mis-prod-sg`) |
 | Base Domain | `moveinsync.com` |
@@ -45,10 +45,10 @@ DIA refreshes its repository list hourly, so a new repository can take up to an 
 | Domain | `https://links.moveinsync.com` (Domain Check should say "Not in Route53 yet: free"; it has no DNS record today) |
 | Context Path | `/` preferred. If DIA insists on a prefix, use `/mis-outreach-pixel` — the service works either way |
 | Liveness / Readiness / Startup URL | `/healthz` (or `/mis-outreach-pixel/healthz` if you used that prefix) |
-| Metrics Path | leave empty (optional; there is none) |
+| Metrics Path | empty (the form pre-fills one — delete it) |
 | Git Repository / Branch | `mis-outreach-pixel` / `master` |
-| Functional Area | your team |
-| Primary Approver | your lead (it cannot be yourself) |
+| Functional Area | no GTM entry exists in the list — agree one with the approver |
+| Primary Approver | KDV Prasad |
 
 Container port 3000 matches DIA's Node default, so the Inferred Baseline Specs need no change. The guide lists the Repo Check
 rules for Spring Boot only; for a Node service read the panel and fix anything it marks red.
