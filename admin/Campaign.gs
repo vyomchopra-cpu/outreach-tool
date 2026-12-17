@@ -75,6 +75,7 @@ function createCampaign_(input, admin) {
     track_opens: trackingFlag_(input.trackOpens, TRACK_OPENS),
     track_clicks: trackingFlag_(input.trackClicks, TRACK_CLICKS),
     request_ref: String(input.requestRef || ''),
+    skip_checks: input.skipChecks ? '1' : '',
     created_by: admin,
     created_at: new Date(),
     exec_approved_by: '',
@@ -256,7 +257,9 @@ function enqueueSeedSend_(campaignId, actor, allSenders) {
   const senderPool = (campaign.sender_pool || '').split(',').filter(Boolean);
   if (senderPool.length === 0) throw new Error('Campaign has no sender assigned yet');
   if (SEED_MAILBOXES.length === 0) throw new Error('SEED_MAILBOXES is empty — configure the seed matrix first');
-  const preview = previewCampaign_(campaign, {});
+  // Checked against the columns the campaign's own people have: the fixed sample person has no custom columns, so an
+  // email using one ({{city}}) could never get as far as its test email.
+  const preview = previewCampaign_(campaign, preflightSample_(readRows_('Recipients', function (r) { return r.campaign_id === campaignId; })));
   if (!preview.ok) throw new Error('Cannot seed-send: ' + preview.error);
   // Re-seeding after a body edit is the normal workflow, so the row id has to
   // be unique per run: a stable id would collide on the second seed, and

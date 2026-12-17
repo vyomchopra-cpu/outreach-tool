@@ -26,7 +26,8 @@ const api_loadOrder = [];
 
 export function createFakeApps(options = {}) {
   const stats = { opens: 0, reads: 0, writes: 0, appends: 0, locks: 0, mail: [] };
-  const tables = new Map(); // tab name -> array of rows (row 0 = headers)
+  // options.tables lets two projects (the console and the gateway) work on ONE Sheet, as they do in production.
+  const tables = options.tables || new Map(); // tab name -> array of rows (row 0 = headers)
   const state = { user: options.user || 'vyom.chopra@moveinsync.com', lockHeld: false, cache: new Map(), props: new Map(), triggers: [] };
 
   const sheetFor = (name) => {

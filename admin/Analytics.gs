@@ -33,12 +33,16 @@ function pct_(n, d) {
  * dashboard that loads and one that times out.
  */
 function campaignResults(campaignId) {
-  requireAdmin_();
+  // Anyone signed in may see the people on a campaign that is theirs (they set it up or asked for it); an admin sees any.
+  const actor = requireMember_();
   const campaign = findRow_('Campaigns', campaignId);
   if (!campaign) throw new Error('No such campaign: ' + campaignId);
+  assertOwnsCampaign_(actor, callerRole_(), campaign);
 
   const recipients = readRows_('Recipients', function (r) { return r.campaign_id === campaignId; });
-  const queue = readRows_('Queue', function (q) { return q.campaign_id === campaignId; });
+  // Prospect rows only: the campaign's own test emails sit in the same tab and used to be counted as "delivered",
+  // which made every rate a little lower than Home showed for the same campaign.
+  const queue = readRows_('Queue', function (q) { return q.campaign_id === campaignId && isProspectQueueRow_(q); });
   const tracking = readRows_('Tracking', function (t) { return t.campaign_id === campaignId; });
 
   const queueByRecipient = {};
@@ -64,10 +68,32 @@ function campaignResults(campaignId) {
     }
   });
 
+  // When each person's reply or bounce was seen. The sender's app reports header-only signals already matched to a
+  // recipient, so this is a lookup, not a guess from the From line. Best effort: the status column is the truth.
+  const signalAt = {};
+  try {
+    readRows_('Signals', function (s) { return !!s.matched_recipient_id && String(s.matched_recipient_id).indexOf(campaignId + '-') === 0; })
+      .forEach(function (s) {
+        const key = s.matched_recipient_id + '|' + s.kind;
+        if (!signalAt[key] || new Date(s.ts) < new Date(signalAt[key])) signalAt[key] = s.ts;
+      });
+  } catch (e) { /* no Signals tab yet: the yes/no columns still come from Recipients.status */ }
+
   const rows = recipients.map(function (r) {
     const q = queueByRecipient[r.id] || {};
-    const e = events[r.id] || { opens: 0, humanOpens: 0, clicks: 0, firstOpen: null, lastClick: null };
+    const e = events[r.id] || { opens: 0, humanOpens: 0, clicks: 0, firstOpen: null, lastClick: null, urls: {} };
     return {
+      name: [r.first_name, r.last_name].filter(Boolean).join(' '),
+      sent: q.status === 'sent',
+      opened: e.humanOpens > 0,
+      openedAuto: e.opens > 0 && e.humanOpens === 0,
+      clicked: e.clicks > 0,
+      clickedUrls: Object.keys(e.urls || {}).join(' '),
+      replied: r.status === 'replied',
+      repliedAt: signalAt[r.id + '|reply'] || null,
+      bounced: r.status === 'bounced',
+      unsubscribed: r.status === 'unsubscribed',
+      meetingAt: r.meeting_at || null,
       email: r.email,
       firstName: r.first_name || '',
       lastName: r.last_name || '',
@@ -151,7 +177,7 @@ function allCampaignResults() {
       openers: {}, humanOpeners: {}, clickers: {},
     });
   }
-  queue.forEach(function (q) { if (q.status === 'sent') bucket_(q.campaign_id).sent++; });
+  queue.forEach(function (q) { if (q.status === 'sent' && isProspectQueueRow_(q)) bucket_(q.campaign_id).sent++; });
   recipients.forEach(function (r) {
     const b = bucket_(r.campaign_id);
     b.recipients++;
@@ -217,24 +243,28 @@ function toCsv_(headers, rows) {
  * for it.
  */
 function exportCampaignCsv(campaignId) {
-  const results = campaignResults(campaignId); // does its own requireAdmin_
+  const results = campaignResults(campaignId); // checks the caller owns the campaign (or is an admin)
+  const yn = function (b) { return b ? 'yes' : 'no'; };
   const headers = [
     'email', 'first_name', 'last_name', 'company', 'title',
     'sender', 'send_status', 'sent_at', 'error',
+    // the plain answers first: who opened, who clicked, who replied
+    'opened', 'clicked', 'replied', 'bounced', 'opted_out', 'meeting_booked',
     'recipient_status', 'status_reason', 'verify_status',
     'opens_total', 'opens_human', 'first_open_at',
-    'clicks_total', 'last_click_at',
+    'clicks_total', 'last_click_at', 'clicked_links', 'replied_at',
   ];
   const rows = results.rows.map(function (r) {
     return [
       r.email, r.firstName, r.lastName, r.company, r.title,
       r.sender, r.sendStatus, r.sentAt, r.error,
+      yn(r.opened), yn(r.clicked), yn(r.replied), yn(r.bounced), yn(r.unsubscribed), yn(!!r.meetingAt),
       r.status, r.statusReason, r.verifyStatus,
       r.opens, r.humanOpens, r.firstOpenAt,
-      r.clicks, r.lastClickAt,
+      r.clicks, r.lastClickAt, r.clickedUrls, r.repliedAt,
     ];
   });
-  logEvent_(requireAdmin_(), 'admin_action', {
+  logEvent_(requireMember_(), 'admin_action', {
     campaignId: campaignId,
     detail: { action: 'export_csv', rows: rows.length },
   });

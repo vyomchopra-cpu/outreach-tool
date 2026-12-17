@@ -12,7 +12,8 @@ function plainPreflightLine_(check) {
   const d = check.detail || '';
   const map = {
     sender_pool_assigned: ['A sender is chosen', 'Choose who this goes from'],
-    merge_tokens_resolve: ['Every field in your message has a value for everyone', 'Your message uses a field this list doesn\'t have — ' + d],
+    merge_tokens_resolve: ['Every field in your message is one we can fill in', 'Your message uses a field this list doesn\'t have — ' + d],
+    merge_values_for_everyone: ['Everyone on the list has a value for every field you used', d],
     unsubscribe_present: ['The opt-out line is in', 'The message has no opt-out line, which every email must carry'],
     under_size_limit: ['The message is a good size for Gmail', 'The message is too big — Gmail would cut it off'],
     no_images_first_touch: ['No pictures (they hurt delivery in a first email)', 'Remove the picture(s) — images in a first email often land in spam'],
@@ -49,7 +50,12 @@ function reviewDraft_(input, actor, now, role) {
     id: '', subject: String(input.subject || ''), preheader: String(input.preheader || ''), body_source: body,
     sender_pool: pool.join(','), interval_minutes: input.intervalMinutes || '', track_opens: input.trackOpens, track_clicks: input.trackClicks,
   };
-  runPreflight_(pseudo).checks.forEach(function (c) { const line = plainPreflightLine_(c); if (line) checks.push(line); });
+  // The people on the chosen list (minus the ones verification will leave out), so the message is checked against
+  // the columns they really have and every person is checked for blanks — here, before Send.
+  const listPeople = input.listId ? readRows_('ListMembers', function (m) {
+    return m.list_id === input.listId && riskyBuckets_().indexOf(m.verify_status) === -1;
+  }) : [];
+  runPreflight_(pseudo, listPeople).checks.forEach(function (c) { const line = plainPreflightLine_(c); if (line) checks.push(line); });
 
   // ── the people ──
   let people = null;

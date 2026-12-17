@@ -88,7 +88,16 @@ function simulate(action) {
   if (action === 'seeds-sent') mark(rows.filter((q) => String(q.recipient_id).startsWith('seed:') && q.status === 'pending'));
   else if (action === 'first-sends-sent') mark(rows.filter((q) => !String(q.recipient_id).startsWith('seed:') && q.status === 'pending'));
   else if (action === 'all-sent') mark(rows.filter((q) => q.status === 'pending'));
-  else if (action === 'verify-all') {
+  else if (action === 'engage') {
+    // what recipients would do: a few open, one clicks, one replies — so the per-person results have something to show
+    const sent = rows.filter((q) => !String(q.recipient_id).startsWith('seed:') && q.status === 'sent').slice(0, 6);
+    const ev = (q, kind, machine, url) => ({ ts: new Date(), kind, campaign_id: q.campaign_id, recipient_id: q.recipient_id, sender_email: q.sender_email, url: url || '', user_agent: 'sim', machine_suspected: !!machine });
+    app.insert('Tracking', sent.slice(0, 4).map((q, i) => ev(q, 'open', i === 3)).concat(sent.slice(0, 1).map((q) => ev(q, 'click', false, 'https://moveinsync.com'))));
+    if (sent[1]) {
+      app.call('updateRow_', 'Recipients', sent[1].recipient_id, { status: 'replied' });
+      app.insert('Signals', [{ ts: new Date(), sender_email: sent[1].sender_email, kind: 'reply', gmail_message_id: 'sim', in_reply_to: '<sim>', from_header: 'sim', matched_recipient_id: sent[1].recipient_id }]);
+    }
+  } else if (action === 'verify-all') {
     const patches = {}; app.rows('Recipients').forEach((r) => { patches[r.id] = { verify_status: 'safe' }; });
     app.call('withLock_', () => app.call('updateRows_', 'Recipients', patches));
   } else if (action === 'approve') {

@@ -25,6 +25,11 @@ const GOVERNANCE = {
   bounceWindowDays: 7,
   bounceMinSends: 10,
   bounceMinCount: 2,
+  // Pacing at hand-out: a sender's app checks in about every 5 minutes and is handed at most this many prospect
+  // emails each time, and none if its last one left less than the gap ago. Overdue mail drains one check-in at a
+  // time instead of leaving in a burst.
+  maxProspectSendsPerPoll: 1,
+  minSendGapMinutes: 4,
   complaintRateHaltPct: 0.1,
   agentStaleMinutes: 30,
   seedSendMaxAgeHours: 24,
@@ -235,7 +240,7 @@ function campaignTracking_(campaign) {
 /** An "open" faster than this after sending is almost certainly a prefetch, not a person. */
 const OPEN_MACHINE_WINDOW_SEC = 10;
 
-const AGENT_VERSION = '0.21.0'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
+const AGENT_VERSION = '0.22.0'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
 
 /**
  * Synthetic queue rows and the throwaway campaign status that go with them.

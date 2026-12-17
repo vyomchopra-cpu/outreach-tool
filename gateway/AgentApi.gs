@@ -460,6 +460,25 @@ function sentTodayCountFor_(senderRow) {
   }).length;
 }
 
+/** When this sender's most recent prospect email went out (0 if never). Seeds and one-off tests do not count. */
+function lastProspectSentAt_(senderRow) {
+  let last = 0;
+  readRows_('Queue', function (q) {
+    if (q.sender_email !== senderRow.email || q.status !== 'sent' || !q.sent_at) return false;
+    if (isSyntheticRecipientId_(q.recipient_id)) return false;
+    const t = new Date(q.sent_at).getTime();
+    if (t > last) last = t;
+    return false;
+  });
+  return last;
+}
+
+/** How many prospect emails one check-in may be handed: none inside the minimum gap, otherwise the per-check-in limit. */
+function pacedHandout_(lastSentMs, now) {
+  if (lastSentMs && (now.getTime() - lastSentMs) < GOVERNANCE.minSendGapMinutes * 60000) return 0;
+  return GOVERNANCE.maxProspectSendsPerPoll;
+}
+
 /**
  * Returns due jobs, hard-capped to what's left of today's allowance
  * (remainingCapToday_) so a backlog from downtime can never be sent as a
@@ -477,6 +496,11 @@ function pollDueJobs(email, secret) {
   if (allowance <= 0) return [];
 
   const now = new Date();
+  // Pacing. The daily cap alone lets a backlog go out as one burst: if a sender's app was off all morning, or the
+  // slots were already in the past, every overdue email used to be handed over in a single poll and left seconds
+  // apart (the first live test sent six in 19 seconds). So one check-in is handed only a few prospect emails, and
+  // none at all if this sender's last one went out too recently. The rest stay pending for the next check-ins.
+  const prospectLimit = Math.min(allowance, pacedHandout_(lastProspectSentAt_(sender), now));
   const due = readRows_('Queue', function (q) {
     return q.sender_email === email && q.status === 'pending' && new Date(q.due_at_utc) <= now;
   }).sort(function (a, b) { return new Date(a.due_at_utc) - new Date(b.due_at_utc); });
@@ -494,7 +518,7 @@ function pollDueJobs(email, secret) {
   for (let i = 0; i < due.length; i++) {
     const q = due[i];
     const isSynthetic = isSyntheticRecipientId_(q.recipient_id);
-    if (!isSynthetic && prospectsTaken >= allowance) continue; // synthetic rows still pass
+    if (!isSynthetic && prospectsTaken >= prospectLimit) continue; // synthetic rows still pass
     const job = hydrateDueJob_(q);
     if (!job) continue;
     if (!isSynthetic) prospectsTaken++;

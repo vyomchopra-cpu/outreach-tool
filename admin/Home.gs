@@ -91,8 +91,19 @@ function campaignMetrics_(campaign, recipients, sentRows, sendersByEmail, now, t
       // via our own address, or the Google one (which cannot serve a real image and may miss some opens)
       via: TRACKING_PIXEL_BASE ? 'own' : 'google' };
   }
+  // Clicks: people who followed at least one link. Only countable when links were rewritten for this campaign.
+  let clicks;
+  if (!campaignTracking_(campaign).clicks) {
+    clicks = { state: 'unavailable', why: 'Link-click counting is off for this campaign' };
+  } else {
+    const clicked = {};
+    (tracking || []).forEach(function (t) { if (t.kind === 'click') clicked[t.recipient_id] = true; });
+    const n = Object.keys(clicked).length;
+    clicks = { state: 'measured', count: n, of: sentCount, pct: pctOf_(n, sentCount) };
+  }
   return {
     opens: opens,
+    clicks: clicks,
     replies: signalsOn
       ? { state: 'measured', count: replied, of: sentCount, pct: pctOf_(replied, sentCount) }
       : { state: 'unavailable', why: 'Replies can\'t be seen yet' },

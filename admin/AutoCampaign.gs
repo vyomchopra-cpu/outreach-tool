@@ -45,6 +45,17 @@ function autoActiveStatuses_() {
   ];
 }
 const AUTO_STEPS = ['Approval', 'Test email', 'First sends', 'Sending', 'Done'];
+const AUTO_STEPS_NO_CHECKS = ['Approval', 'Sending', 'Done'];
+
+/**
+ * Whether whoever pressed Send chose to skip the test email and the first-five check
+ * (Campaigns.skip_checks). The value round-trips through a Sheet cell, so it can come
+ * back as the number 1 or the string "TRUE" rather than what was written.
+ */
+function skipsChecks_(campaign) {
+  const v = campaign && campaign.skip_checks;
+  return v === true || ['1', 'TRUE', 'YES'].indexOf(String(v === undefined || v === null ? '' : v).toUpperCase()) !== -1;
+}
 
 function istLabel_(date) {
   return formatInZoneViaUtilities_(new Date(date), 'Asia/Kolkata').replace('T', ' ').slice(5, 16) + ' IST';
@@ -128,7 +139,8 @@ function assertMemberMaySend_(actor, pool, input) {
   if (running >= MEMBER_MAX_ACTIVE_CAMPAIGNS) {
     throw new Error('You already have ' + running + ' campaigns running. Wait for one to finish (or stop it) before starting another.');
   }
-  return Object.assign({}, input, { intervalMinutes: '', tzMode: 'sender' });
+  // Skipping the test email and the first-five check is an admin's call: a member's campaign always gets both.
+  return Object.assign({}, input, { intervalMinutes: '', tzMode: 'sender', skipChecks: false });
 }
 
 // ───────────────────────────── start ─────────────────────────────
@@ -379,6 +391,18 @@ function advanceCampaign_(campaign, now, killed) {
     readRows_('Senders').forEach(function (s) { rows[s.email] = s; });
     const stale = pool.filter(function (e) { return senderState_(rows[e], now).stale; });
     if (stale.length) { noteAuto_(campaign, 'Approved. Waiting for ' + stale.join(', ') + '\'s sender app to check in'); return 'waiting for sender app'; }
+    if (skipsChecks_(campaign)) {
+      // No test email, no first five, no soak: everyone is scheduled now. Approval (just checked) and preflight
+      // still hold, and each sender's app still applies the window, the daily cap and the kill switch per message.
+      const preflight = runPreflight_(campaign);
+      if (!preflight.ok) {
+        throw new Error('Preflight failing: ' + preflight.checks.filter(function (c) { return !c.ok && c.blocking !== false; }).map(function (c) { return c.name; }).join(', '));
+      }
+      transitionCampaign_(id, [CAMPAIGN_STATUS.awaiting_approval], CAMPAIGN_STATUS.releasing,
+        { auto_note: 'Approved — test email and first-five check skipped, scheduling everyone' });
+      releaseCanary_(id, AUTO_ACTOR);
+      return 'released without checks';
+    }
     const runTag = enqueueSeedSend_(id, AUTO_ACTOR, true);
     transitionCampaign_(id, [CAMPAIGN_STATUS.awaiting_approval], CAMPAIGN_STATUS.seeding,
       { seed_run_tag: runTag, auto_note: 'Test emails queued for ' + pool.length + ' sender(s) — they go out when each sender\'s app next checks in' });
@@ -473,10 +497,12 @@ function listAutoCampaigns() {
     const people = recipients.filter(function (r) { return r.campaign_id === c.id; }).length;
     const rows = queue.filter(function (q) { return q.campaign_id === c.id; });
     const sent = rows.filter(function (q) { return q.status === 'sent'; }).length;
-    const step = { awaiting_approval: 0, seeding: 1, preflight_passed: 2, canary_wait: 2, releasing: 3, running: 3, completed: 4 }[c.status];
+    const noChecks = skipsChecks_(c);
+    const step = (noChecks ? { awaiting_approval: 0, releasing: 1, running: 1, completed: 2 }
+      : { awaiting_approval: 0, seeding: 1, preflight_passed: 2, canary_wait: 2, releasing: 3, running: 3, completed: 4 })[c.status];
     const approval = (c.status === CAMPAIGN_STATUS.awaiting_approval) ? approvalStateFromData_(c, approvalInputsFor_(c)).perSender : [];
     return { id: c.id, name: c.name, status: c.status, note: c.auto_note || '', startedBy: c.auto_started_by, startedAt: c.auto_started_at,
-      people: people, sent: sent, scheduled: rows.length, step: step === undefined ? -1 : step, steps: AUTO_STEPS,
+      people: people, sent: sent, scheduled: rows.length, step: step === undefined ? -1 : step, steps: noChecks ? AUTO_STEPS_NO_CHECKS : AUTO_STEPS, skipChecks: noChecks,
       approvals: approval, projectedCompletion: c.projected_completion || '', stopped: c.status === CAMPAIGN_STATUS.paused || c.status === CAMPAIGN_STATUS.halted };
   });
 }
