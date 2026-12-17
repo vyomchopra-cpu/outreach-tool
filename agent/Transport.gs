@@ -89,14 +89,18 @@ function sendViaMailApp_(opts) {
   if (!opts.text || !opts.text.trim()) {
     throw new Error('Refusing to send: no plain-text alternative part (hard rule 5)');
   }
-  MailApp.sendEmail({
+  const message = {
     to: opts.toEmail,
     subject: opts.subject,
     body: opts.text,
     htmlBody: opts.html,
     name: opts.fromDisplayName,
     replyTo: opts.replyTo,
-  });
+  };
+  if (opts.attachment) {
+    message.attachments = [Utilities.newBlob(Utilities.base64Decode(opts.attachment.base64), opts.attachment.mimeType, opts.attachment.name)];
+  }
+  MailApp.sendEmail(message);
   return { transport: 'mailapp', gmailMessageId: '', rfcMessageId: '' };
 }
 

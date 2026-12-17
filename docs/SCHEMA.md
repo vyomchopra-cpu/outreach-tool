@@ -49,6 +49,8 @@ Column order below is authoritative — `Store.gs` bootstraps headers from it an
 | `track_opens` / `track_clicks` | bool | Per-campaign tracking choices, set on the Compose step. Blank (campaigns created before these existed) means the defaults in `shared/Config.gs`: opens on, clicks off. Appended last, so older rows read blank. |
 | `request_ref` | string | The campaign-request form response this was started from (`<submitted-at>|<requester email>`), or blank. Lets the request list show which requests already have a campaign. Appended last. |
 | `skip_checks` | `'1'` or blank | The admin who pressed Send chose to skip the test email and the first-five check: on approval everyone is scheduled at once. Always blank for a member's campaign. Added in 0.22.0 |
+| `attachment_name` | file name or blank | The one file sent with every email of this campaign. The file itself is in the `Attachments` tab. |
+| `attachment_bytes` | number or blank | Its size in bytes; also used to check that every piece came back. |
 | `auto_mode`, `auto_started_by`, `auto_started_at`, `auto_note` | | The automatic flow (`docs/AUTO_FLOW.md`): flag, who pressed Send, when, and the one-line status shown on the Send tab. |
 | `seed_run_tag`, `canary_launched_at`, `list_id` | | Which test-email batch belongs to this run, when the first sends were scheduled, and the saved list it was built from. |
 
@@ -229,3 +231,16 @@ an "open" applies to history rather than only to new data.
 
 No IP address is stored, by choice — it would add little and is personal data
 we have no reason to hold.
+
+## `Attachments`
+
+A campaign's attached file, as base64 text cut into pieces small enough for a cell. Written once when the campaign is started; read by the gateway when a sender's app asks for the file. See `shared/Attachment.gs` for why it is kept here and not in Drive.
+
+| Column | Values | Meaning |
+|---|---|---|
+| `id` | campaign id + `-a` + piece number | One row per piece. |
+| `campaign_id` | | The campaign it belongs to. |
+| `name`, `mime_type`, `size_bytes` | | Repeated on every piece; the campaign row holds the name and size too. |
+| `seq` | 0, 1, 2 … | Order of the piece. |
+| `chunk` | `b64:` + up to 45,000 characters | The prefix stops the Sheet reading a piece as a formula. |
+| `uploaded_by`, `uploaded_at` | | Who attached it and when. |

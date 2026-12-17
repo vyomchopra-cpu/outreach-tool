@@ -254,7 +254,7 @@ function campaignTracking_(campaign) {
 /** An "open" faster than this after sending is almost certainly a prefetch, not a person. */
 const OPEN_MACHINE_WINDOW_SEC = 10;
 
-const AGENT_VERSION = '0.22.1'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
+const AGENT_VERSION = '0.23.0'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
 
 /**
  * Synthetic queue rows and the throwaway campaign status that go with them.

@@ -18,7 +18,9 @@ const SCHEMA = {
     // self-serve and follow-ups: who must approve each campaign, and what a follow-up is a follow-up OF
     'approval_policy', 'followup_of', 'followup_segment', 'reply_check_by', 'reply_check_at', 'reply_check_note',
     // '1' = the person who pressed Send chose to skip the test email and the first-five check
-    'skip_checks'],
+    'skip_checks',
+    // one optional file sent with every email of the campaign; the file itself is in the Attachments tab
+    'attachment_name', 'attachment_bytes'],
   Recipients: ['id', 'campaign_id', 'email', 'first_name', 'last_name', 'company', 'title',
     'recipient_tz', 'custom', 'assigned_sender', 'status', 'status_reason', 'verify_status', 'meeting_at'],
   Queue: ['id', 'campaign_id', 'recipient_id', 'sender_email', 'due_at_utc', 'status',
@@ -101,6 +103,8 @@ const SCHEMA = {
     'followup_of', 'followup_segment', 'reply_check_by', 'reply_check_at', 'reply_check_note'],
   ListMembers: ['list_id', 'email', 'first_name', 'last_name', 'company', 'title',
     'recipient_tz', 'custom', 'verify_status', 'member_id'],
+  // A campaign's attached file, as base64 text cut into cell-sized pieces (see shared/Attachment.gs for why here).
+  Attachments: ['id', 'campaign_id', 'name', 'mime_type', 'size_bytes', 'seq', 'chunk', 'uploaded_by', 'uploaded_at'],
 };
 
 /**
@@ -176,6 +180,7 @@ const PRIMARY_KEY = {
   Issues: 'id',
   Lists: 'id',
   ListMembers: 'member_id', // list_id + ':' + email, so verification can patch a member in place
+  Attachments: 'id', // campaign id + '-a' + piece number
 };
 
 /** Global kill switch, checked by the agent every tick before it does anything else. */

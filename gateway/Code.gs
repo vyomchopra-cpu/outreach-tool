@@ -21,6 +21,7 @@ const AGENT_API_ACTIONS = {
   registerSender: registerSender,
   heartbeat: heartbeat,
   pollDueJobs: pollDueJobs,
+  fetchAttachment: fetchAttachment,
   reportSent: reportSent,
   reportFailed: reportFailed,
   reportSignals: reportSignals,

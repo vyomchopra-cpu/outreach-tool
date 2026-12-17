@@ -28,7 +28,8 @@ function gmailFetch_(path, method, payload) {
 function sendMail_(opts) {
   const raw = buildMimeMessage_(opts, Utilities.base64Encode, Utilities.getUuid);
   if (!mimeHasBothParts_(raw)) throw new Error('Refusing to send: MIME message is missing a multipart/alternative part (hard rule 5)');
-  const rawUrlSafe = Utilities.base64EncodeWebSafe(Utilities.newBlob(raw).getBytes()).replace(/=+$/, '');
+  if (opts.attachment && !mimeHasAttachment_(raw, opts.attachment.name)) throw new Error('Refusing to send: the attached file did not make it into the message');
+  const rawUrlSafe =Utilities.base64EncodeWebSafe(Utilities.newBlob(raw).getBytes()).replace(/=+$/, '');
   const sent = gmailFetch_('/messages/send', 'post', { raw: rawUrlSafe });
   return sent; // { id, threadId, labelIds } — id is the Gmail message id, not the RFC Message-ID
 }
