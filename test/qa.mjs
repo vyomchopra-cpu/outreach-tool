@@ -2029,6 +2029,15 @@ check('home: replies and bounces are never shown as zero when they cannot be see
   const untraceable = app.call('buildHomeModel_', now).campaigns.find((c) => c.id === 'seen').metrics;
   if (untraceable.bounces.state !== 'unavailable' || untraceable.replies.state !== 'unavailable')
     throw new Error('emails that cannot be traced were shown as measured: ' + JSON.stringify(untraceable.bounces));
+  // a sender whose app has stopped is not looking at the inbox: the count is marked as behind, with who and since when
+  if (seen.replies.stale || seen.bounces.stale) throw new Error('a sender who is checking in was marked as behind');
+  app.rows('Queue').filter((q) => q.campaign_id === 'seen').forEach((q, i) => app.call('updateRow_', 'Queue', q.id, { sent_message_id: `<m${i}@mail.gmail.com>` }));
+  app.call('updateRow_', 'Senders', 'dev@moveinsync.com', { last_heartbeat: w.hoursAgo(3) });
+  const behind = app.call('buildHomeModel_', now).campaigns.find((c) => c.id === 'seen').metrics;
+  if (!behind.replies.stale || behind.replies.stale.who !== 'dev' || !/IST/.test(behind.replies.stale.since) || !behind.bounces.stale)
+    throw new Error('replies from a sender whose app stopped 3 hours ago are shown as up to date: ' + JSON.stringify(behind.replies));
+  if (behind.replies.count !== 2) throw new Error('the replies already known were dropped: ' + JSON.stringify(behind.replies));
+  if (!/m\.stale/.test(readFileSync('admin/ui/Home.html', 'utf8'))) throw new Error('the Home screen does not show that a count is behind');
   // an empty system is its own state, not a healthy one
   const e = issueWorld_(); e.app.insert('Senders', [e.sender('asha@moveinsync.com')]);
   if (e.app.call('buildHomeModel_', e.now).state !== 'empty') throw new Error('no campaigns should be the "empty" state');
@@ -2901,6 +2910,29 @@ function bounceWorld_() {
   const status = (e) => gw.rows('Senders').find((s) => s.email === e).status;
   return { gw, SECRET, now, signal, status };
 }
+check('replies: matched by In-Reply-To, else by who it is from; a reply to the test copy or with no header still counts', () => {
+  const w = bounceWorld_();
+  const { gw, SECRET } = w;
+  const status = (id) => gw.rows('Recipients').find((r) => r.id === id).status;
+  const reply = (sender, inReplyTo, from, id) => gw.call('reportSignals', sender, SECRET, [{ kind: 'reply', gmail_message_id: id, in_reply_to: inReplyTo, from_header: from }]);
+  reply('a@moveinsync.com', '<m0@x>', 'other-address@example.com', 'g0');
+  if (status('c1-r0') !== 'replied') throw new Error('a reply with a matching In-Reply-To was not counted');
+  // the test copy of the campaign went to p1 too, and p1 answered that one
+  gw.insert('Queue', [{ id: 'c1-seed-0', campaign_id: 'c1', recipient_id: 'seed:p1@example.com', sender_email: 'a@moveinsync.com', status: 'sent', sent_at: w.now, sent_message_id: '<seed@x>' }]);
+  reply('a@moveinsync.com', '<seed@x>', 'p1@example.com', 'g1');
+  if (status('c1-r1') !== 'replied') throw new Error('a reply to the test copy from a real recipient was not counted');
+  reply('a@moveinsync.com', '', 'P2@Example.com', 'g2');
+  if (status('c1-r2') !== 'replied') throw new Error('a reply with no In-Reply-To was not matched by its From address');
+  if (gw.rows('Signals').filter((s) => s.kind === 'reply' && s.matched_recipient_id).length !== 3) throw new Error('the matched person is not recorded on the signal');
+  // never by guesswork: not a stranger, and not a person only another sender emailed
+  reply('a@moveinsync.com', '', 'stranger@example.com', 'g3');
+  reply('b@moveinsync.com', '', 'p3@example.com', 'g4');
+  if (status('c1-r3') !== 'sent') throw new Error('a reply in one sender\'s inbox was counted against an email another sender sent');
+  if (gw.rows('Recipients').filter((r) => r.status === 'replied').length !== 3) throw new Error('an unmatched reply changed somebody');
+  // a bounce is never matched by its From address (that is the mail system, not a person)
+  gw.call('reportSignals', 'a@moveinsync.com', SECRET, [{ kind: 'bounce', gmail_message_id: 'g5', in_reply_to: '', from_header: 'p4@example.com' }]);
+  if (status('c1-r4') !== 'sent') throw new Error('a bounce was matched by its From address');
+});
 check('bounces: one stray bounce changes nothing; repeated bounces pause THAT sender only, and everyone else keeps sending', () => {
   const w = bounceWorld_();
   w.signal('bounce', 0);
