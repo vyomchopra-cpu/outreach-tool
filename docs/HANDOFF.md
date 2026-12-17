@@ -3,10 +3,11 @@
 Rewritten 2026-12-17. Read this cold: it assumes nothing carried over from the conversations that produced it. The August 2026 version of
 this file described the first build and one IT blocker; that is long resolved, so it was replaced.
 
-## Update, 2026-12-17 night — read this first (branch `attachments`, version 0.23.0, **NOT deployed, NOT merged**)
-**Live now is 0.22.1** (PR #7 merged as `54a76ea`; deployed gateway @40, agent @47, console @54). The section below describes it.
+## Update, 2026-12-17 night — read this first (version 0.23.0, **merged and deployed**)
+**Live now is 0.23.0** (PR #8 merged as `c8784ff`; deployed gateway @41, agent @48, console @55). `master` matches what is live.
+After this deploy, NOT yet confirmed: the console opened once (adds the two Campaigns columns and the `Attachments` tab), senders showing 0.23.0 on Health.
 
-On this branch: **one optional attached file per campaign** (`node test/qa.mjs` → **203 passed**).
+New in 0.23.0: **one optional attached file per campaign** (`node test/qa.mjs` → **203 passed**).
 - **Where the file lives:** the central Sheet, new tab `Attachments`, as base64 text in 45,000-character pieces (a cell holds 50,000),
   each prefixed `b64:` so a piece starting with `+` or `=` is not read as a formula. The campaign row records `attachment_name` and
   `attachment_bytes` (two new Campaigns columns), so "does it have one?" never reads the file. Not Drive: the console can only read
@@ -22,7 +23,6 @@ On this branch: **one optional attached file per campaign** (`node test/qa.mjs` 
 - **NOT checked:** a real email with a real file through Gmail. In particular whether Gmail's send call accepts a message near the 2 MB limit
   (the file grows by a third twice on the way), and how long a check-in takes when it has to fetch a large file. Send a small PDF and a
   near-2 MB PDF to our own inboxes first. Files are never deleted from the `Attachments` tab: clear old campaigns' rows by hand if it grows.
-- Needs all three projects deployed (the agent builds the message, the gateway hands out the file).
 
 ## Update, 2026-12-17 late (branch `reoon-hold-and-capacity`, version 0.22.1, merged and deployed)
 PR #5 and PR #6 are **merged** (`5454a4a`, `c65dc2c`), so `master` matches what is live (gateway @39, agent @46, console @53).

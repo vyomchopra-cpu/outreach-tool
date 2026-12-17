@@ -14,7 +14,7 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
-## [0.23.0] — 2026-12-17 (built, not yet deployed)
+## [0.23.0] — 2026-12-17 (deployed: gateway @41, agent @48, console @55)
 
 ### Added
 - **A campaign can carry one attached file.** On the message step of New campaign, under the email text: "Attachment".
