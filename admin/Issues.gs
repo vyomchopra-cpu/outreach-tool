@@ -104,7 +104,7 @@ function desiredIssues_(now) {
     out.push({
       kind: 'queue_backlog', key: 'queue_backlog:' + s.email, severity: 'warn', senderEmail: s.email, people: overdue.length,
       summary: senderLabel_(s) + ' has ' + overdue.length + ' emails more than an hour late',
-      detail: 'Their app is checking in but not sending. The restart link usually fixes it.',
+      detail: 'Their app is checking in but not sending. Opening the restart link makes it check in and send straight away, and this clears itself once the emails are out.',
     });
   });
 

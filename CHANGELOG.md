@@ -37,6 +37,8 @@ belongs in the commit message and the file it touched, not here.
   used it, and the invite message now lists what Google's screen will ask for.
 
 ### Fixed
+- **The restart link now checks in straight away.** It used to install the timer and leave the sender looking stuck (and the red alert up)
+  until the timer next fired. It now also runs one check, which reports in and sends whatever is due, and says whether it worked.
 - **A campaign started in the afternoon scheduled its first emails into the morning.** They showed as "more than an hour late" at once and all went out in one
   burst. Today's sends are now spread over what is left of today's window, or start the next business day.
 - **Approving counted as the sender app checking in**, so a campaign sent its test email to an app that never ran. Only the app's own check-in counts now, and the

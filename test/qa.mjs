@@ -1784,6 +1784,22 @@ check('a sender is never scheduled into the past: today\'s slots fit into what i
   const plan = w.app.call('planForSender_', w.app.rows('Campaigns')[0], 'a@moveinsync.com', recips, []);
   plan.queueRows.forEach((q) => { if (new Date(q.due_at_utc).getTime() < before) throw new Error('planForSender_ scheduled a send in the past: ' + q.due_at_utc); });
 });
+check('the restart link checks in at once, so a stuck alert clears instead of waiting for the timer', () => {
+  const web = readFileSync('agent/Web.gs', 'utf8');
+  const repair = web.match(/if \(p\.repair === '1'\) \{[\s\S]*?\n  \}\n/);
+  if (!repair) throw new Error('repair route not found');
+  if (!/ensureAgentTrigger_\(\);[\s\S]*checkNowHtml_\(\)/.test(repair[0])) throw new Error('the restart page installs the timer but does not run a check, so the sender stays "not checking in" until the timer fires');
+  const fn = web.match(/function checkNowHtml_\(\) \{[\s\S]*?\n\}/);
+  if (!fn || !/tick\(\);/.test(fn[0]) || !/lastTickStatus_\(\)/.test(fn[0])) throw new Error('checkNowHtml_ must run tick() and report its outcome');
+  if (!/p\.tick === '1'\) \{\s*return html_\([^;]*checkNowHtml_\(\)/.test(web)) throw new Error('?tick=1 and the restart page no longer share one check');
+  const w = issueWorld_();
+  w.app.insert('Senders', [w.sender('asha@moveinsync.com')]);
+  w.app.insert('Campaigns', [w.camp('c1')]);
+  w.app.insert('Queue', w.queued('c1', 'asha@moveinsync.com', 4, w.hoursAgo(2)));
+  w.app.call('runIssueCheck_', w.now);
+  const alert = w.app.rows('Issues').find((i) => i.kind === 'queue_backlog');
+  if (!alert || !/restart link makes it check in and send straight away/.test(alert.detail)) throw new Error('the alert does not say what the restart link now does: ' + (alert && alert.detail));
+});
 check('approving is not a check-in: a sender whose app never ran does not look alive', () => {
   const gw = createFakeApps({ project: 'gateway' }); gw.bootstrap();
   gw.insert('Delegations', [{ id: 'd1', requested_by: 'vyom.chopra@moveinsync.com', delegator_email: 'anamika@moveinsync.com', status: 'pending',
