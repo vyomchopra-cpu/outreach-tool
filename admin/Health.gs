@@ -24,6 +24,28 @@ function tallyBy_(rows, key) {
   return out;
 }
 
+/**
+ * An admin sets how many prospect emails ONE sender may send in a day, in place of the ramp (10 -> 15 -> 20).
+ * The exception, not the rule: admin only, a whole number from 1 to GOVERNANCE.maxDailyCapOverride (200), and
+ * written to the audit trail with the old and new value. Blank puts the sender back on the ramp.
+ * It applies to mail not yet scheduled: a campaign already scheduled keeps its planned times.
+ */
+function setSenderDailyCap(senderEmail, cap) {
+  const admin = requireAdmin_();
+  const email = String(senderEmail || '').trim().toLowerCase();
+  const sender = findRow_('Senders', email);
+  if (!sender) throw new Error('No such sender: ' + email);
+  const blank = cap === '' || cap === null || cap === undefined;
+  const n = Number(cap);
+  if (!blank && (!Number.isInteger(n) || n < 1 || n > GOVERNANCE.maxDailyCapOverride)) {
+    throw new Error('The daily limit must be a whole number from 1 to ' + GOVERNANCE.maxDailyCapOverride + ' (or blank for the normal ramp).');
+  }
+  updateRow_('Senders', email, { daily_cap_override: blank ? '' : n });
+  logEvent_(admin, 'config_change', { senderEmail: email,
+    detail: { action: 'set_daily_cap', from: sender.daily_cap_override === undefined ? '' : sender.daily_cap_override, to: blank ? '' : n } });
+  return { email: email, capToday: capForSenderToday_(sender.ramp_start_date, new Date(), DAILY_CAP_RAMP, blank ? null : n), override: blank ? '' : n };
+}
+
 function getHealthSnapshot() {
   requireAdmin_();
 
@@ -61,6 +83,8 @@ function getHealthSnapshot() {
       stale: !lastBeat || (now - lastBeat) > staleMs,
       sentToday: sentToday,
       capToday: capToday,
+      capOverride: s.daily_cap_override === undefined || s.daily_cap_override === null ? '' : s.daily_cap_override,
+      capMax: GOVERNANCE.maxDailyCapOverride,
       capUsedPct: capToday ? Math.round((sentToday / capToday) * 100) : 0,
       providerQuota: caps.providerQuota == null ? '—' : caps.providerQuota,
       // "No recent heartbeat" is only useful if the next step is obvious.

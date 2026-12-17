@@ -27,7 +27,10 @@ function reoonApiKey_() {
 }
 
 function reoonConfigured_() {
-  return !!reoonApiKey_();
+  // REOON_ENABLED (shared/Config.gs) holds the whole feature back, key or no key. The Script Property of the same
+  // name set to "true" switches it back on without a deploy, once Reoon answers properly again.
+  const on = REOON_ENABLED || PropertiesService.getScriptProperties().getProperty('REOON_ENABLED') === 'true';
+  return on && !!reoonApiKey_();
 }
 
 /** What the console shows before anyone clicks verify — never leaks the key itself. */

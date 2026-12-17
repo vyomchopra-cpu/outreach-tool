@@ -3,7 +3,22 @@
 Rewritten 2026-12-17. Read this cold: it assumes nothing carried over from the conversations that produced it. The August 2026 version of
 this file described the first build and one IT blocker; that is long resolved, so it was replaced.
 
-## Update, 2026-12-17 evening — read this first (branch `optional-checks-and-results`, PR #6, **deployed, NOT merged**)
+## Update, 2026-12-17 late — read this first (branch `reoon-hold-and-capacity`, version 0.22.1, **NOT deployed**)
+PR #5 and PR #6 are **merged** (`5454a4a`, `c65dc2c`), so `master` matches what is live (gateway @39, agent @46, console @53).
+On top of that, in this branch (`node test/qa.mjs` → **198 passed**):
+1. **Reoon held back.** `REOON_ENABLED = false` in `shared/Config.gs`; `reoonConfigured_` returns false whatever key is saved, so
+   `verificationOn` is false everywhere and no list is blocked. To switch it back on without a deploy set Script Property
+   `REOON_ENABLED` = `true` on the console project. Root cause of the 403 is NOT investigated (key or plan).
+   With checking off, the first-five step releases by itself only when every sender in the campaign has reply/bounce detection on and none of
+   the first five bounced in the hour (`canaryHealth_`); otherwise it says "Needs a person". Both real senders have detection on.
+2. **Daily limit per sender, admin only, max 200.** `setSenderDailyCap` (`admin/Health.gs`), `GOVERNANCE.maxDailyCapOverride`,
+   `capForSenderToday_` (override now wins over the ramp up to 200; it used to be clamped to 20). Control: Admin → Health → "change daily limit".
+   Pacing scales: `pacedHandout_` hands out `ceil(cap / 80)` per check-in (1 at 20 a day, 3 at 200), and the sender app sleeps 25-50 s
+   between two emails in one check-in (`agent/Sender.gs`), so **the agent must be deployed too**.
+   Not checked: Gmail's own daily sending limit for the account, and what 200 cold emails a day does to a mailbox's reputation.
+**Next:** deploy all three; then the list in the section below.
+
+## Update, 2026-12-17 evening (branch `optional-checks-and-results`, PR #6, deployed and since merged)
 **Deployed 2026-12-17 from this branch (commit `c79d083`): gateway @39, agent @46, console @53.** PR #6 (https://github.com/vyomchopra-cpu/outreach-tool/pull/6)
 and PR #5 are both still open, so `master` is behind what is live: merge #5 then #6 before deploying anything else from `master`.
 Built on top of `restart-checks-in` (PR #5, still open). Version bumped to **0.22.0** because a column was added (`Campaigns.skip_checks`);

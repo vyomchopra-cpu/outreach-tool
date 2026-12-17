@@ -73,7 +73,7 @@ function reviewDraft_(input, actor, now, role) {
     if (people.verificationOn && people.unverified > 0) {
       add('verify', 'block', people.unverified + ' addresses haven\'t been checked yet — check them first so bad ones are left out');
     } else if (!people.verificationOn) {
-      add('verify', 'warn', 'Addresses haven\'t been checked, so some may bounce — and we can\'t see bounces yet, so this is the riskiest part');
+      add('verify', 'warn', 'Address checking is switched off for now, so some may bounce. The first five go out first, and a sender is paused if too many come back');
     } else if (people.risky) {
       add('verify', 'ok', 'Addresses were checked; ' + people.risky + ' look risky and are being left out');
     } else {

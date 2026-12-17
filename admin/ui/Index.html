@@ -300,6 +300,15 @@
   // closing the JS string. Data attributes are never parsed as code.
   const ROW_ACTIONS = {
     copyRepair: function (d) { window.copyRepairLink(d.url, d.email); },
+    setDailyCap: function (d) {
+      const t = prompt('How many emails a day may ' + d.email + ' send?\n\nA whole number from 1 to ' + d.max + '. Leave it empty to go back to the normal ramp (10, then 15, then 20 a day).\nIt applies to campaigns started from now on.', d.cap || '');
+      if (t === null) return;
+      const v = t.trim();
+      google.script.run.withSuccessHandler(function (r) {
+        alert(r.email + ' can now send ' + r.capToday + ' a day' + (r.override === '' ? ' (normal ramp).' : '.'));
+        if (typeof refreshHealth === 'function') refreshHealth();
+      }).withFailureHandler(function (e) { alert(clean(e.message)); }).setSenderDailyCap(d.email, v === '' ? '' : Number(v));
+    },
     copyDelegation: function (d) { window.copyDelegationLink(d.id); },
     emailInvite: function (d) { window.emailInvite(d.id, 'dgStatus'); },
     useRequest: function (d) { window.useRequest(d.i); },
@@ -957,6 +966,8 @@
           + '  ·  ' + (x.stale ? '<span style="color:var(--bad)">no recent heartbeat</span>' : 'live')
           + '  ·  agent ' + esc(x.agentVersion) + '  ·  ' + esc(x.providerQuota) + ' provider sends left</div>'
           + '<div class="hint" style="margin-top:5px">' + x.sentToday + ' / ' + x.capToday + ' of today\'s cap'
+          + (x.capOverride !== '' ? ' <strong>· limit set by an admin</strong>' : ' · normal ramp')
+          + ' <button class="linkish" data-act="setDailyCap" data-email="' + esc(x.email) + '" data-cap="' + esc(x.capOverride) + '" data-max="' + esc(x.capMax) + '">change daily limit</button>'
           + '<div class="bar"><i style="width:' + pct + '%;background:'
           + (pct > 90 ? 'var(--warn)' : 'var(--good)') + '"></i></div></div>'
           // A stale agent is fixed by that person opening a link in their own

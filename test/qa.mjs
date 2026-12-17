@@ -1462,7 +1462,7 @@ check('scheduling is idempotent: running it again after a partial write adds no 
 check('verification: 1,500 addresses are checked in batches with one write per chunk, and a second run carries on', () => {
   const app = seededCampaign_();
   app.call('importRecipientsCsv', 'c1', bigCsv_(300));
-  app.state.props.set('REOON_API_KEY', 'test-key');
+  app.state.props.set('REOON_API_KEY', 'test-key'); app.state.props.set('REOON_ENABLED', 'true');
   // Reoon stand-in: even-numbered people are safe, the rest invalid.
   app.sandbox.UrlFetchApp = {
     fetchAll: (reqs) => reqs.map((r) => {
@@ -2204,7 +2204,7 @@ check('Excel files: the first sheet is read the way Excel wrote it, and a droppe
 });
 check('lists: summary says it in numbers, verification happens on the list, and verified-bad addresses are left out', () => {
   const app = seededCampaign_();
-  app.state.props.set('REOON_API_KEY', 'k');
+  app.state.props.set('REOON_API_KEY', 'k'); app.state.props.set('REOON_ENABLED', 'true');
   app.sandbox.UrlFetchApp = { fetchAll: (reqs) => reqs.map((r) => {
     const n = Number(decodeURIComponent(r.url).match(/person(\d+)@/)[1]);
     return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: n % 5 === 0 ? 'invalid' : 'safe' }) };
@@ -2262,7 +2262,7 @@ check('the Checks step says each guardrail in plain English, and blocks exactly 
   if (!/isn't set up yet.*invitation/.test(text('sender:newbie@moveinsync.com'))) throw new Error('new: ' + text('sender:newbie@moveinsync.com'));
   if (!/working day.*finishing around \d{4}-\d{2}-\d{2}/.test(text('schedule'))) throw new Error('schedule: ' + text('schedule'));
   if (r.estimate.finishesOn && [0, 6].includes(new Date(r.estimate.finishesOn + 'T12:00:00Z').getUTCDay())) throw new Error('finish date falls on a weekend: ' + r.estimate.finishesOn);
-  if (level('verify') !== 'warn' || !/can't see bounces/.test(text('verify'))) throw new Error('unverified list should warn honestly: ' + text('verify'));
+  if (level('verify') !== 'warn' || !/switched off for now.*may bounce/.test(text('verify'))) throw new Error('unverified list should warn honestly: ' + text('verify'));
   if (!r.ok) throw new Error('a fine campaign was blocked: ' + JSON.stringify(r.checks.filter((c) => c.level === 'block')));
   if (!/9am–5pm India time/.test(text('window')) || !/five|few first/.test(text('first5')) || !/One email per person/.test(text('single'))) throw new Error('missing the how-it-goes-out facts');
 
@@ -2274,7 +2274,7 @@ check('the Checks step says each guardrail in plain English, and blocks exactly 
   if (!blocked({ listId: '' }, 'list')) throw new Error('no list was not blocked');
   if (!blocked({ senderPool: [] }, 'senders')) throw new Error('no sender was not blocked');
   // checking addresses is switched on: an unchecked list is blocked; once checked, risky ones are named
-  app.state.props.set('REOON_API_KEY', 'k');
+  app.state.props.set('REOON_API_KEY', 'k'); app.state.props.set('REOON_ENABLED', 'true');
   app.sandbox.UrlFetchApp = { fetchAll: (reqs) => reqs.map((q) => { const n = Number(decodeURIComponent(q.url).match(/person(\d+)@/)[1]);
     return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: n % 10 === 0 ? 'invalid' : 'safe' }) }; }) };
   r = app.call('reviewDraft', input);
@@ -2289,7 +2289,7 @@ check('Send refuses an unchecked list when checking is on (before creating anyth
   const app = seededCampaign_([me]);
   app.rows('Campaigns'); // c1 from the helper exists; use a clean slate for the count below
   const list = app.call('createListFromCsv', 'L', bigCsv_(30), 'l.csv');
-  app.state.props.set('REOON_API_KEY', 'k');
+  app.state.props.set('REOON_API_KEY', 'k'); app.state.props.set('REOON_ENABLED', 'true');
   app.sandbox.UrlFetchApp = { fetchAll: (reqs) => reqs.map(() => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: 'safe' }) })) };
   const before = app.rows('Campaigns').length;
   const input = { name: 'N', subject: 'Hi {{firstName}}', preheader: 'p', bodyMode: 'simple', senderPool: [me], listId: list.id, tzMode: 'sender',
@@ -2493,8 +2493,13 @@ check('capForSenderToday_ follows the 10 -> 15 -> 20 ramp and respects the overr
   if (ctx.capForSenderToday_(start, day(0), ramp, null) !== 10) throw new Error('day 0 should be cap 10');
   if (ctx.capForSenderToday_(start, day(7), ramp, null) !== 15) throw new Error('day 7 should be cap 15');
   if (ctx.capForSenderToday_(start, day(14), ramp, null) !== 20) throw new Error('day 14 should be cap 20');
-  if (ctx.capForSenderToday_(start, day(30), ramp, 25) !== 20) throw new Error('override above ceiling must clamp to 20');
-  if (ctx.capForSenderToday_(start, day(30), ramp, 5) !== 5) throw new Error('override below ceiling should apply');
+  // an admin's own limit for a sender wins over the ramp, up or down, but never above the hard maximum of 200
+  ctx.GOVERNANCE = { maxDailyCapOverride: 200 };
+  if (ctx.capForSenderToday_(start, day(0), ramp, 150) !== 150) throw new Error('an admin limit of 150 should apply even on day 0');
+  if (ctx.capForSenderToday_(start, day(30), ramp, 200) !== 200) throw new Error('200 is allowed');
+  if (ctx.capForSenderToday_(start, day(30), ramp, 5000) !== 200) throw new Error('a limit above 200 must clamp to 200');
+  if (ctx.capForSenderToday_(start, day(30), ramp, 5) !== 5) throw new Error('a lower limit should apply');
+  ['', 0, -3, 'abc'].forEach((junk) => { if (ctx.capForSenderToday_(start, day(30), ramp, junk) !== 20) throw new Error('a junk limit (' + JSON.stringify(junk) + ') must fall back to the ramp'); });
 });
 
 check('businessDayOffset_ skips weekends', () => {
@@ -3764,6 +3769,77 @@ check('a blank cell is caught before Send, not on the day that person\'s email f
   // a tag the email does not use is nobody's problem
   const ok = w.app.call('reviewDraft', { ...input, subject: 'A note for {{firstName}}' }).checks.find((c) => c.id === 'merge_values_for_everyone');
   if (!ok || ok.level !== 'ok') throw new Error('a blank company blocked an email that never uses it: ' + JSON.stringify(ok));
+});
+
+check('address checking is held back: a saved key does nothing, no list is blocked for being unchecked, and nothing is sent to the checking service', () => {
+  const w = autoWorld_();
+  w.app.state.props.set('REOON_API_KEY', 'a-real-looking-key'); // the key is still saved, as it is live
+  let called = 0;
+  w.app.sandbox.UrlFetchApp = { fetchAll: (reqs) => { called += reqs.length; return reqs.map(() => ({ getResponseCode: () => 403, getContentText: () => '' })); } };
+  if (w.app.eval('REOON_ENABLED') !== false) throw new Error('REOON_ENABLED should be false while the service answers 403');
+  const s = w.app.call('listSummary', w.list.id);
+  if (s.verificationOn !== false) throw new Error('the list still says checking is on: ' + JSON.stringify(s));
+  const r = w.start();
+  if (!r.started) throw new Error('an unchecked list was refused although checking is held back: ' + JSON.stringify(r));
+  if (called !== 0) throw new Error(called + ' addresses were sent to the checking service');
+  // switched back on without a deploy, the old rule returns
+  const on = autoWorld_();
+  on.app.state.props.set('REOON_API_KEY', 'k'); on.app.state.props.set('REOON_ENABLED', 'true');
+  expectErr_(() => on.start(), /Check this list's addresses first/, 'starting on an unchecked list with checking switched back on');
+});
+
+check('sending capacity: only an admin can change a sender\'s daily limit, never above 200, and a raised sender is still paced', () => {
+  const m = memberWorld_();
+  const asha = 'asha@moveinsync.com';
+  m.as('mimi@moveinsync.com');
+  expectErr_(() => m.app.call('setSenderDailyCap', asha, 150), /Not authorized/, 'a member raising a daily limit');
+  m.as(ADMIN_USER);
+  [201, 0, -5, 12.5, 'lots'].forEach((bad) => expectErr_(() => m.app.call('setSenderDailyCap', asha, bad), /whole number from 1 to 200/, 'a daily limit of ' + bad));
+  expectErr_(() => m.app.call('setSenderDailyCap', 'nobody@moveinsync.com', 50), /No such sender/, 'a limit for someone who is not a sender');
+  const set = m.app.call('setSenderDailyCap', asha, 200);
+  if (set.capToday !== 200) throw new Error('200 a day was not applied: ' + JSON.stringify(set));
+  if (m.app.call('getHealthSnapshot').senders.find((s) => s.email === asha).capToday !== 200) throw new Error('the Health screen does not show the new limit');
+  const logged = m.app.rows('Events').filter((e) => JSON.stringify(e.detail || '').includes('set_daily_cap'));
+  if (logged.length !== 1 || logged[0].actor !== ADMIN_USER) throw new Error('the change was not written to the audit trail with who made it');
+  // blank goes back to the ramp (this sender is fully ramped: 20)
+  if (m.app.call('setSenderDailyCap', asha, '').capToday !== 20) throw new Error('clearing the limit did not return to the ramp');
+  // pacing: the normal limits get one email per check-in; 200 a day gets three, never the backlog
+  const gw = createFakeApps({ project: 'gateway' });
+  const now = new Date();
+  if (gw.call('pacedHandout_', 0, now, 20) !== 1 || gw.call('pacedHandout_', 0, now, 200) !== 3) throw new Error('hand-out per check-in: 20 a day -> ' + gw.call('pacedHandout_', 0, now, 20) + ', 200 a day -> ' + gw.call('pacedHandout_', 0, now, 200));
+  if (gw.call('pacedHandout_', now.getTime() - 60000, now, 200) !== 0) throw new Error('a raised sender was handed mail a minute after its last one');
+  // the sender's app does not fire those back to back, and the console offers the control
+  if (!/Utilities\.sleep\(25000/.test(readFileSync('agent/Sender.gs', 'utf8'))) throw new Error('the sender app no longer pauses between two emails in one check-in');
+  if (!readFileSync('admin/ui/Index.html', 'utf8').includes('data-act="setDailyCap"')) throw new Error('the Health screen has no "change daily limit" control');
+});
+
+check('SIMULATION at the raised limit: 400 emails over two senders at 200 a day each finish within two working days, never more than three per check-in', () => {
+  const t0 = Date.parse('2026-12-14T03:35:00Z'); // Monday 09:05 in India
+  const people = twoHundredPeople_();
+  const more = { rows: people.rows, csv: people.csv + '\n' + people.rows.map((r, i) => [`extra${i}@example.com`, r.first, r.company, r.city].join(',')).join('\n') };
+  const w = simWorld_(more, t0);
+  w.senders.forEach((s) => w.app.call('setSenderDailyCap', s, 200));
+  const r = w.app.call('startAutoCampaign', { name: 'Big day', subject: 'Hi {{firstName}}', preheader: 'p', skipChecks: true,
+    bodySource: '<p>Hi {{firstName}} at {{company}}</p><p>{{unsubscribe}}</p>', senderPool: w.senders, listId: w.list.id, tzMode: 'sender' });
+  if (!r.started || r.added !== 400) throw new Error('did not start with 400: ' + JSON.stringify(r).slice(0, 300));
+  const camp = () => w.app.rows('Campaigns')[0];
+  const perTick = [];
+  for (let ms = t0, steps = 0; camp().status !== 'completed'; ms += 5 * 60000) {
+    if (++steps > 12 * 24 * 5) throw new Error('not finished after 5 simulated days; sent ' + w.sends.length);
+    w.setNow(ms);
+    const before = w.sends.length;
+    w.agentTick();
+    perTick.push(w.sends.length - before);
+    w.app.call('advanceCampaign_', camp(), new Date(ms), false);
+  }
+  if (w.sends.length !== 400 || new Set(w.sends.map((s) => s.email)).size !== 400) throw new Error(w.sends.length + ' emails for 400 people');
+  if (Math.max(...perTick) > 6) throw new Error('a check-in round sent ' + Math.max(...perTick) + ' emails across two senders (three each is the most)');
+  const days = [...new Set(w.sends.map((s) => w.ist(s.at).day))];
+  const worst = Math.max(...w.senders.map((s) => Math.max(...days.map((d) => w.sends.filter((x) => x.sender === s && w.ist(x.at).day === d).length))));
+  if (worst > 200) throw new Error('a sender sent ' + worst + ' in a day (the limit is 200)');
+  if (days.length > 2) throw new Error('400 at 200 a day each took ' + days.length + ' working days');
+  if (w.sends.some((s) => !w.inWindow(s.at))) throw new Error('mail left outside 9-5 on a weekday');
+  console.log(`      simulated: 400 people, 2 senders at 200 a day, ${days.length} working day(s), most in a day per sender ${worst}, most per check-in per sender ${Math.max(...perTick) / 2}`);
 });
 
 await Promise.all(pendingChecks);
