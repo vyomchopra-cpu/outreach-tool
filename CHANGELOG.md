@@ -14,7 +14,7 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
-## [0.22.0] — 2026-12-17 (built, not yet deployed)
+## [0.22.0] — 2026-12-17
 
 ### Added
 - **See who opened, clicked and replied, by name, and download it.** Open a campaign on the Campaigns screen: there is now a list of every

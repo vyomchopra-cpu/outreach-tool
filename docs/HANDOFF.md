@@ -3,7 +3,9 @@
 Rewritten 2026-12-17. Read this cold: it assumes nothing carried over from the conversations that produced it. The August 2026 version of
 this file described the first build and one IT blocker; that is long resolved, so it was replaced.
 
-## Update, 2026-12-17 evening — read this first (branch `optional-checks-and-results`, NOT committed, NOT deployed)
+## Update, 2026-12-17 evening — read this first (branch `optional-checks-and-results`, PR #6, **deployed, NOT merged**)
+**Deployed 2026-12-17 from this branch (commit `c79d083`): gateway @39, agent @46, console @53.** PR #6 (https://github.com/vyomchopra-cpu/outreach-tool/pull/6)
+and PR #5 are both still open, so `master` is behind what is live: merge #5 then #6 before deploying anything else from `master`.
 Built on top of `restart-checks-in` (PR #5, still open). Version bumped to **0.22.0** because a column was added (`Campaigns.skip_checks`);
 the console adds the header by itself on first load after the deploy (`migrateSchemaIfNeeded_`). `node test/qa.mjs` → **195 passed**.
 1. **Test email + first-five check are optional.** `skipChecks` on `startAutoCampaign` → `Campaigns.skip_checks = '1'`; `advanceCampaign_`
@@ -25,7 +27,8 @@ the console adds the header by itself on first load after the deploy (`migrateSc
 for it. Both real senders report `gmailApi: true, signals: true` on 0.21.0, so replies and bounces are visible. Every Test_1 recipient has
 `verify_status = error_http_403`: **the Reoon address check is failing with HTTP 403** (key or plan), so nothing is being verified.
 **Not verified:** nothing was clicked through in the live console; the new screen parts were not checked in a browser against live data.
-**Next:** commit, PR, merge, deploy all three projects (gateway carries the burst fix, console the rest; agent only for the version).
+**Next:** merge #5 and #6; open the console once so it adds the `skip_checks` header; run one real internal campaign with link-click
+counting ticked and confirm the spacing, the per-person list and the download on live data; fix the Reoon 403.
 
 ## One-line status
 The tool is built, deployed and in pilot (version 0.21.0, released 2026-12-15). A QA pass plus a CTO-lens review (the "Akash review")
