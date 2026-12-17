@@ -232,10 +232,10 @@ Replies arrive pre-sorted into the exec's sidebar. Gmail did the sorting.
 This buys exactly four things, which are the four that make outreach viable:
 
 1. **Auto-pause on reply** — matches `In-Reply-To` against sent `Message-ID`,
-   halts every remaining follow-up for that recipient. Without this, follow-up #2
+   halts every remaining follow-up for that recipient, and holds them out of every later campaign (we cannot read the reply, so any reply counts as "stop"). Without this, follow-up #2
    fires at someone who already said "please stop." That is the incident Tier A
    could not prevent, and the whole reason Tier B is worth one more scope line.
-2. **Bounce detection** — feeds the 3% auto-halt circuit breaker.
+2. **Bounce detection** — a bounced address goes on the never-email list, and repeated bounces pause that one sender (see §6).
 3. **Unsubscribe honouring** — `From` header out of the Unsubscribes label →
    permanent global suppression. Compliant unsubscribe with zero read access.
 4. **Honest dashboard numbers** — reply and bounce *counts*, never content.
@@ -251,7 +251,7 @@ This buys exactly four things, which are the four that make outreach viable:
 | Central Sheet unreachable | Agent sends nothing. Fails closed, always. |
 | Send returns 4xx | Row marked failed with reason, no retry (bad address stays bad) |
 | Send returns 5xx / quota | Exponential backoff, max 3 attempts, then failed |
-| Bounce rate > 3% | **All campaigns halt**, all senders, admin alert. Manual release only. |
+| Bounces: 2 or more, and over 3% of that sender's last 7 days of sends (at least 10 sent) | **That sender is paused** and shows on Home; everyone else keeps sending. An admin resumes it by hand, which restarts the count. A bounced address is also put on the never-email list. |
 | Kill switch set | Every agent stops at its next tick, within 5 minutes |
 
 The bias everywhere is **fail closed**. An outreach tool that sends when confused

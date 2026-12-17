@@ -57,9 +57,9 @@ Send #2's message to IT today — it is the one that has to wait on someone else
 >
 > Thanks — happy to walk through the consent screen with you.
 
-**What changes after a sender is set up.** Labels and filters are created; bounce and reply signals start flowing; the 3% bounce halt becomes real; the Send flow's first-sends check uses real bounces. A sender counts as "seeing bounces" only while the API answers, all three labels and filters exist, and their inbox was checked in the last hour. Emails sent before the API was on have no Message-ID on record, so campaigns made of them stay "can't be seen yet".
+**What changes after a sender is set up.** Labels and filters are created; bounce and reply signals start flowing; the bounce rule (pause that sender after repeated bounces) becomes real; the Send flow's first-sends check uses real bounces. A sender counts as "seeing bounces" only while the API answers, all three labels and filters exist, and their inbox was checked in the last hour. Emails sent before the API was on have no Message-ID on record, so campaigns made of them stay "can't be seen yet".
 
-**One thing to know.** Until this is done, anyone who replies "stop" to an exec's email is **not** automatically suppressed. Only the unsubscribe link (planned) and the opt-out check do that.
+**One thing to know.** Until this is done, anyone who replies "stop" to an exec's email is **not** automatically suppressed by what they wrote. Once signals work, any reply holds that person out of later campaigns (the agent cannot read the reply); until then only the opt-out check does that.
 
 ---
 

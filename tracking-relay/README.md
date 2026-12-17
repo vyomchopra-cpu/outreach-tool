@@ -78,5 +78,9 @@ off: it must say `ok`. A check from an office computer cannot prove the address 
 ## Docker
 `docker build -t mis-pixel-relay .` then `docker run -p 3000:3000 mis-pixel-relay`. Node 22 Alpine, non-root, built-in health check.
 
+## Behaviour worth knowing
+A request it cannot parse (for example `GET //`) is answered with `400`; it must never throw, because one uncaught error ends the
+process and every open stops being counted until the platform restarts it. A test covers this (`test/qa.mjs`).
+
 ## What it cannot fix
 Apple Mail and Gmail can fetch the pixel without a person reading. Results separates "likely human opens"; a click or a reply is the reliable signal.

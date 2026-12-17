@@ -380,9 +380,6 @@ function revokeOwnDelegation(email, secret) {
 }
 
 /** True once a time-boxed sending grant has lapsed. Blank sends_expire_at means permanent — never expires. */
-function senderSendingExpired_(senderRow) {
-  return !!senderRow.sends_expire_at && new Date(senderRow.sends_expire_at) <= new Date();
-}
 
 /**
  * capabilities is what the agent reports it can actually do right now
@@ -402,7 +399,7 @@ function heartbeat(email, secret, agentVersion, capabilities) {
   // require a write to flip a status column, and the agent needs to see it
   // reflected the moment the clock passes expires_at, not on whatever cadence
   // something else might re-check the Sheet.
-  const status = senderSendingExpired_(sender) ? 'expired' : sender.status;
+  const status = senderState_(sender).agentStatus;
   return { killSwitch: isKillSwitchOn_(), status: status };
 }
 
@@ -469,8 +466,8 @@ function sentTodayCountFor_(senderRow) {
 function pollDueJobs(email, secret) {
   const sender = requireSender_(email, secret);
   if (isKillSwitchOn_()) return [];
-  if (sender.status !== 'active') return [];
-  if (senderSendingExpired_(sender)) return []; // the window the delegator approved has run out — see approveDelegation
+  // Active, inside the window the delegator approved (see approveDelegation), and an account that may take part at all.
+  if (!senderState_(sender).canSend) return [];
 
   const capToday = capForSenderToday_(sender.ramp_start_date, new Date(), DAILY_CAP_RAMP, sender.daily_cap_override || null);
   const sentToday = sentTodayCountFor_(sender);
@@ -606,29 +603,59 @@ function findRecipientByRfcMessageId_(rfcMessageId) {
   return findRow_('Recipients', q.recipient_id);
 }
 
-/** bump today's bounce count for a sender and trip the global kill switch if the rolling rate breaches threshold. */
+/**
+ * How many of this sender's recent mail bounced. A bounce comes back hours after the send, often the next morning, so a
+ * "today's bounces over today's sends" ratio is wrong both ways: it misses the overnight bounce and it blames a quiet
+ * day. This looks at the last GOVERNANCE.bounceWindowDays days, and at nothing older than the last time a person resumed
+ * the sender.
+ */
+function recentBounceStats_(senderEmail, now) {
+  const since = Math.max(now.getTime() - GOVERNANCE.bounceWindowDays * 864e5, bounceBaselineMs_(senderEmail));
+  const sent = readRows_('Queue', function (q) {
+    return q.sender_email === senderEmail && q.status === 'sent' && q.sent_at && new Date(q.sent_at).getTime() >= since
+      && !isSyntheticRecipientId_(q.recipient_id);
+  }).length;
+  const bounced = readRows_('Signals', function (g) {
+    return g.sender_email === senderEmail && g.kind === 'bounce' && g.ts && new Date(g.ts).getTime() >= since;
+  }).length;
+  return { sent: sent, bounced: bounced, rate: sent > 0 ? (bounced / sent) * 100 : 0, sinceMs: since };
+}
+
+/** Pauses the one sender whose recent mail is bouncing too much. Everyone else keeps sending. */
 function recordBounceAndCheckHalt_(senderEmail) {
   const sender = findRow_('Senders', senderEmail);
   if (!sender) return;
-  const todayLocal = formatInZoneViaUtilities_(new Date(), sender.timezone).slice(0, 10);
-  const sentToday = sentTodayCountFor_(sender);
+  const now = new Date();
+  const todayLocal = formatInZoneViaUtilities_(now, sender.timezone).slice(0, 10);
+  const stats = recentBounceStats_(senderEmail, now);
   const existing = readRows_('Health', function (h) { return h.date === todayLocal && h.sender_email === senderEmail; })[0];
+  const sentToday = sentTodayCountFor_(sender);
   const bounced = (existing ? existing.bounced : 0) + 1;
-  const bounceRate = sentToday > 0 ? (bounced / sentToday) * 100 : 0;
   upsertHealth_({
     date: todayLocal, sender_email: senderEmail,
     sent: sentToday, bounced: bounced,
     replied: existing ? existing.replied : 0,
     unsubscribed: existing ? existing.unsubscribed : 0,
-    bounce_rate: bounceRate,
+    bounce_rate: sentToday > 0 ? (bounced / sentToday) * 100 : 0, // that day's figure, for display; the pause rule is recentBounceStats_
     complaint_rate: existing ? existing.complaint_rate : 0,
   });
-  if (bounceRate > GOVERNANCE.bounceRateHaltPct && sentToday >= 5) { // ignore the noisy small-sample-size regime
-    setKillSwitch_(true, 'system:bounce-rate-breach:' + senderEmail);
-    logEvent_('system', 'halt', { senderEmail: senderEmail, detail: { reason: 'bounce_rate', rate: bounceRate } });
+  if (stats.bounced >= GOVERNANCE.bounceMinCount && stats.sent >= GOVERNANCE.bounceMinSends
+      && stats.rate > GOVERNANCE.bounceRateHaltPct) {
+    const reason = stats.bounced + ' of the last ' + stats.sent + ' emails bounced (' + stats.rate.toFixed(1) + '%, limit '
+      + GOVERNANCE.bounceRateHaltPct + '%)';
+    pauseSender_(senderEmail, reason, 'system:bounce-rate-breach');
   }
 }
-
+/**
+ * Takes one person out of play for good: never mailed again by any campaign, and nothing still queued to them goes out.
+ * The suppression is written FIRST. It is the write that protects them, so if a later write fails the person is still safe
+ * rather than left mailable with a half-updated row.
+ */
+function retireRecipient_(recipient, status, suppressionReason, source, cancelReason) {
+  addSuppression_(String(recipient.email).toLowerCase(), suppressionReason, source);
+  updateRow_('Recipients', recipient.id, { status: status });
+  cancelPendingQueueForRecipient_(recipient.id, cancelReason);
+}
 /**
  * Tier B in practice: appends the header-only signal row, then reacts —
  * reply cancels remaining sends to that person, bounce feeds the circuit
@@ -651,11 +678,14 @@ function reportSignals(email, secret, signals) {
     });
 
     if (sig.kind === 'reply' && recipient) {
-      updateRow_('Recipients', recipient.id, { status: 'replied' });
-      cancelPendingQueueForRecipient_(recipient.id, 'recipient replied');
+      // We cannot read the reply (the agent sees headers only), so we cannot know whether it says "stop". Treat every reply
+      // as one: the person is held out of all later campaigns until an admin deletes the row on the Suppression tab.
+      retireRecipient_(recipient, 'replied', 'replied', 'reply:' + email, 'recipient replied');
       logEvent_(email, 'admin_action', { recipientId: recipient.id, senderEmail: email, detail: { action: 'auto_pause_on_reply' } });
     } else if (sig.kind === 'bounce') {
-      if (recipient) updateRow_('Recipients', recipient.id, { status: 'bounced' });
+      // A dead address stays dead. (Header-only detection cannot tell a full mailbox from a closed one, so both are treated as
+      // dead; an admin can clear the row.)
+      if (recipient) retireRecipient_(recipient, 'bounced', 'bounce', 'sender:' + email, 'bounced');
       recordBounceAndCheckHalt_(email);
     } else if (sig.kind === 'unsubscribe' && sig.from_header) {
       addSuppression_(sig.from_header, 'unsubscribe', 'sender:' + email);

@@ -38,7 +38,7 @@ the sender agent against a store that hasn't been exercised by hand first.
   and confirm no body ever appears in `Signals` or in logs
 
 ## Stage 6 — Governance
-- Daily cap ramp, auto-halt on bounce/complaint rate, kill switch
+- Daily cap ramp, per-sender auto-pause on bounces, kill switch (complaint rate trips it for everyone)
 - `docs/DATA_RETENTION.md`, `docs/EXEC_CONSENT.md`
 
 ## Stage 7 — Second sender, scheduling modes

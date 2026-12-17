@@ -193,8 +193,14 @@ check('time-boxed sending access is admin-controlled, never self-declared by the
   if (!sig) throw new Error('registerSender not found');
   if (/days|expir/i.test(sig[1]))
     throw new Error('registerSender\'s parameter list appears to accept a self-declared expiry — gateway/ is ANYONE_ANONYMOUS, so that would let anyone grant themselves an arbitrary sending window. Params: ' + sig[1]);
-  if (!/pollDueJobs[\s\S]*?senderSendingExpired_/.test(src)) throw new Error('pollDueJobs does not check sending expiry — a lapsed grant would keep sending');
-  if (!/heartbeat[\s\S]*?senderSendingExpired_/.test(src)) throw new Error('heartbeat does not derive expired status for the agent to see');
+  // behaviour, not wording: a lapsed grant gets no work and is told so
+  const gw = createFakeApps({ project: 'gateway' }); gw.bootstrap();
+  const hash = gw.call('sha256Hex_', 'k');
+  const row = (email, extra) => ({ email, display_name: 'x', status: 'active', secret_hash: hash, timezone: 'Asia/Kolkata', ramp_start_date: new Date(Date.now() - 30 * 864e5), last_heartbeat: new Date(), sends_expire_at: '', ...extra });
+  gw.insert('Senders', [row('lapsed@moveinsync.com', { sends_expire_at: new Date(Date.now() - 3600e3) }), row('live@moveinsync.com', { sends_expire_at: new Date(Date.now() + 864e5) })]);
+  if (gw.call('heartbeat', 'lapsed@moveinsync.com', 'k', 'v', {}).status !== 'expired') throw new Error('heartbeat does not derive expired status for the agent to see');
+  if (gw.call('heartbeat', 'live@moveinsync.com', 'k', 'v', {}).status !== 'active') throw new Error('a sender inside its window is not told it is active');
+  if (gw.call('pollDueJobs', 'lapsed@moveinsync.com', 'k').length !== 0) throw new Error('pollDueJobs hands work to a lapsed grant — it would keep sending');
 });
 
 // ── The delegation invariant ────────────────────────────────────────────
@@ -414,8 +420,8 @@ check('reply-to and unsubscribe addresses use the sender\'s own domain', () => {
 });
 
 check('approval is decided per sender: blanket, explicit, rejected, expired, and one approver never clears the rest', () => {
-  const ctx = vm.createContext({ GOVERNANCE: { agentStaleMinutes: 30 } });
-  vm.runInContext(readFileSync('shared/SenderState.gs', 'utf8') + '\n' + readFileSync('shared/Approval.gs', 'utf8'), ctx);
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync('shared/Config.gs', 'utf8') + '\n' + readFileSync('shared/SenderState.gs', 'utf8') + '\n' + readFileSync('shared/Approval.gs', 'utf8'), ctx);
   const now = new Date('2026-12-10T10:00:00Z');
   const sender = (email, extra) => ({ email, status: 'active', sends_expire_at: '', last_heartbeat: now.toISOString(), ...extra });
   const blanket = (email) => ({ delegator_email: email, status: 'approved', approval_mode: 'blanket' });
@@ -424,37 +430,37 @@ check('approval is decided per sender: blanket, explicit, rejected, expired, and
   const run = (campaign, data) => ctx.approvalStateFromData_(campaign, { senders: [], delegations: [], approvals: [], ...data }, now);
 
   // blanket approval permits launching with no further action
-  let r = run(c(['a@x.com']), { senders: [sender('a@x.com')], delegations: [blanket('a@x.com')] });
+  let r = run(c(['a@moveinsync.com']), { senders: [sender('a@moveinsync.com')], delegations: [blanket('a@moveinsync.com')] });
   if (!r.ok || r.via !== 'blanket') throw new Error('a blanket sender should clear the gate: ' + JSON.stringify(r));
   // ...but not once the window they granted has ended
-  r = run(c(['a@x.com']), { senders: [sender('a@x.com', { sends_expire_at: '2026-12-01T00:00:00Z' })], delegations: [blanket('a@x.com')] });
+  r = run(c(['a@moveinsync.com']), { senders: [sender('a@moveinsync.com', { sends_expire_at: '2026-12-01T00:00:00Z' })], delegations: [blanket('a@moveinsync.com')] });
   if (r.ok || r.perSender[0].state !== 'unavailable') throw new Error('an expired window still counted as approval: ' + JSON.stringify(r));
   // a per-campaign sender must approve THIS campaign
-  r = run(c(['a@x.com']), { senders: [sender('a@x.com')], delegations: [perCampaign('a@x.com')] });
+  r = run(c(['a@moveinsync.com']), { senders: [sender('a@moveinsync.com')], delegations: [perCampaign('a@moveinsync.com')] });
   if (r.ok || r.perSender[0].state !== 'waiting') throw new Error('a per-campaign sender cleared the gate without approving: ' + JSON.stringify(r));
-  r = run(c(['a@x.com']), { senders: [sender('a@x.com')], delegations: [perCampaign('a@x.com')],
-    approvals: [{ campaign_id: 'c1', sender_email: 'a@x.com', decision: 'approved' }] });
+  r = run(c(['a@moveinsync.com']), { senders: [sender('a@moveinsync.com')], delegations: [perCampaign('a@moveinsync.com')],
+    approvals: [{ campaign_id: 'c1', sender_email: 'a@moveinsync.com', decision: 'approved' }] });
   if (!r.ok || r.via !== 'explicit') throw new Error('an explicit approval did not clear the gate: ' + JSON.stringify(r));
   // approval of a DIFFERENT campaign counts for nothing here
-  r = run(c(['a@x.com']), { senders: [sender('a@x.com')], delegations: [perCampaign('a@x.com')],
-    approvals: [{ campaign_id: 'other', sender_email: 'a@x.com', decision: 'approved' }] });
+  r = run(c(['a@moveinsync.com']), { senders: [sender('a@moveinsync.com')], delegations: [perCampaign('a@moveinsync.com')],
+    approvals: [{ campaign_id: 'other', sender_email: 'a@moveinsync.com', decision: 'approved' }] });
   if (r.ok) throw new Error('another campaign\'s approval was honoured');
   // several senders: one approving must not clear the others
-  const two = { senders: [sender('a@x.com'), sender('b@x.com')], delegations: [perCampaign('a@x.com'), perCampaign('b@x.com')],
-    approvals: [{ campaign_id: 'c1', sender_email: 'a@x.com', decision: 'approved' }] };
-  r = run(c(['a@x.com', 'b@x.com']), two);
-  if (r.ok || r.pending.join() !== 'b@x.com') throw new Error('one of two approving cleared the gate: ' + JSON.stringify(r));
-  r = run(c(['a@x.com', 'b@x.com']), { ...two, approvals: [...two.approvals, { campaign_id: 'c1', sender_email: 'b@x.com', decision: 'approved' }] });
+  const two = { senders: [sender('a@moveinsync.com'), sender('b@moveinsync.com')], delegations: [perCampaign('a@moveinsync.com'), perCampaign('b@moveinsync.com')],
+    approvals: [{ campaign_id: 'c1', sender_email: 'a@moveinsync.com', decision: 'approved' }] };
+  r = run(c(['a@moveinsync.com', 'b@moveinsync.com']), two);
+  if (r.ok || r.pending.join() !== 'b@moveinsync.com') throw new Error('one of two approving cleared the gate: ' + JSON.stringify(r));
+  r = run(c(['a@moveinsync.com', 'b@moveinsync.com']), { ...two, approvals: [...two.approvals, { campaign_id: 'c1', sender_email: 'b@moveinsync.com', decision: 'approved' }] });
   if (!r.ok) throw new Error('both approving should clear the gate: ' + JSON.stringify(r));
   // a rejection wins over everything, even a standing blanket approval
-  r = run(c(['a@x.com']), { senders: [sender('a@x.com')], delegations: [blanket('a@x.com')],
-    approvals: [{ campaign_id: 'c1', sender_email: 'a@x.com', decision: 'rejected' }] });
+  r = run(c(['a@moveinsync.com']), { senders: [sender('a@moveinsync.com')], delegations: [blanket('a@moveinsync.com')],
+    approvals: [{ campaign_id: 'c1', sender_email: 'a@moveinsync.com', decision: 'rejected' }] });
   if (r.ok || r.perSender[0].state !== 'rejected') throw new Error('a rejection was overridden: ' + JSON.stringify(r));
   // campaigns approved before per-sender approvals existed still launch (single sender), and bind to the named approver otherwise
-  r = run(c(['a@x.com'], { exec_approved_by: 'a@x.com', exec_approved_at: '2026-12-01T00:00:00Z' }), { senders: [sender('a@x.com')] });
+  r = run(c(['a@moveinsync.com'], { exec_approved_by: 'a@moveinsync.com', exec_approved_at: '2026-12-01T00:00:00Z' }), { senders: [sender('a@moveinsync.com')] });
   if (!r.ok || r.via !== 'legacy') throw new Error('an old single-sender approval stopped working: ' + JSON.stringify(r));
-  r = run(c(['a@x.com', 'b@x.com'], { exec_approved_by: 'a@x.com', exec_approved_at: '2026-12-01T00:00:00Z' }), { senders: [sender('a@x.com'), sender('b@x.com')] });
-  if (r.ok || r.pending.join() !== 'b@x.com') throw new Error('an old approval by one sender cleared a second sender: ' + JSON.stringify(r));
+  r = run(c(['a@moveinsync.com', 'b@moveinsync.com'], { exec_approved_by: 'a@moveinsync.com', exec_approved_at: '2026-12-01T00:00:00Z' }), { senders: [sender('a@moveinsync.com'), sender('b@moveinsync.com')] });
+  if (r.ok || r.pending.join() !== 'b@moveinsync.com') throw new Error('an old approval by one sender cleared a second sender: ' + JSON.stringify(r));
 });
 check('the sender decision path records per-sender rows and the review queue shows a campaign until THAT sender decides', () => {
   const gw = readFileSync('gateway/AgentApi.gs', 'utf8');
@@ -493,18 +499,34 @@ check('the admin console never resolves identity from the effective user', () =>
     throw new Error('requireAdmin_ does not throw — a blank or unknown identity must be denied, never allowed through');
 });
 
-check('the tracked-link endpoint is not an open redirect', () => {
-  // This endpoint lives on script.google.com and takes a destination as a
-  // parameter. Without a scheme check, anyone could hand out a Google-domain
-  // link that forwards wherever they like, borrowing that domain's
-  // credibility — a textbook open redirect, and an especially attractive one.
-  const src = readFileSync('gateway/Tracking.gs', 'utf8');
-  const fn = src.match(/function handleTrackedLink_[\s\S]*?\n\}/);
-  if (!fn) throw new Error('handleTrackedLink_ not found');
-  if (!/\^https\?:\\\/\\\//.test(fn[0]))
-    throw new Error('the redirect target is not restricted to http(s) — javascript: and data: targets would be forwarded, and any host could be cloaked behind our domain');
-  if (!/if \(!safe\)/.test(fn[0]))
-    throw new Error('an unsafe target is not refused before redirecting');
+check('the tracked-link endpoint is not an open redirect: it forwards only a real send to an address that campaign links to', () => {
+  // It lives on script.google.com and takes a destination as a parameter, so it must not forward wherever it is told.
+  const gw = createFakeApps({ project: 'gateway' }); gw.bootstrap();
+  gw.insert('Campaigns', [
+    { id: 'c1', name: 'T', status: 'running', subject: 's', preheader: 'p', body_source: '<p>See <a href="https://www.moveinsync.com/demo?x=1">this</a> {{unsubscribe}}</p>', sender_pool: 'a@moveinsync.com', tz_mode: 'sender' },
+    { id: 'c2', name: 'Per-person links', status: 'running', subject: 's', preheader: 'p', body_source: '<a href="{{{link}}}">go</a> {{unsubscribe}}', sender_pool: 'a@moveinsync.com', tz_mode: 'sender' },
+  ]);
+  gw.insert('Queue', [
+    { id: 'q1', campaign_id: 'c1', recipient_id: 'r1', sender_email: 'a@moveinsync.com', status: 'sent', tracking_id: 'abc123' },
+    { id: 'q2', campaign_id: 'c2', recipient_id: 'r2', sender_email: 'a@moveinsync.com', status: 'sent', tracking_id: 'def456' },
+  ]);
+  const go = (ln, u) => String(gw.call('handleTrackedLink_', { parameter: { ln, u } }).h);
+  const forwards = (h) => /http-equiv="refresh"/.test(h);
+  if (!forwards(go('abc123', 'https://www.moveinsync.com/demo?x=1&utm=2'))) throw new Error('a real link in a real send stopped working');
+  if (gw.rows('Tracking').filter((r) => r.kind === 'click').length !== 1) throw new Error('the click was not recorded');
+  const refused = {
+    'another site, real id': ['abc123', 'https://evil.example/login'],
+    'made-up id': ['nope', 'https://www.moveinsync.com/demo'],
+    'no id': ['', 'https://evil.example/'],
+    'javascript:': ['abc123', 'javascript:alert(1)'],
+    'user@host trick': ['abc123', 'https://www.moveinsync.com@evil.example/'],
+    'backslash trick': ['abc123', 'https://evil.example\\@www.moveinsync.com/'],
+    'line break': ['abc123', 'https://www.moveinsync.com/\nhttps://evil.example'],
+  };
+  Object.keys(refused).forEach((k) => { if (forwards(go(...refused[k]))) throw new Error('forwarded: ' + k); });
+  if (!forwards(go('def456', 'https://anything.example/for-this-person'))) throw new Error('a campaign whose links are per-person merge tags lost its links');
+  if (forwards(go('nope', 'https://anything.example/'))) throw new Error('a per-person campaign must still need a real id');
+  if (gw.rows('Tracking').filter((r) => r.kind === 'click').length !== 2) throw new Error('a refused link was recorded as a click');
 });
 
 check('tracking never rewrites the unsubscribe link', () => {
@@ -926,7 +948,7 @@ check('unsubscribe is a blocking preflight check, not a warning', () => {
 
 check('agent/appsscript.json scopes are exactly the Tier B set, no more and no fewer', () => {
   const allowed = ['gmail.send', 'gmail.settings.basic', 'gmail.metadata', 'gmail.labels', 'script.send_mail',
-    'script.external_request', 'script.scriptapp', 'userinfo.email', 'userinfo.profile'];
+    'script.external_request', 'script.scriptapp', 'userinfo.email'];
   const problem = (scopes) => {
     const names = scopes.map((s) => s.replace('https://www.googleapis.com/auth/', ''));
     const extra = names.filter((n) => !allowed.includes(n));
@@ -1775,7 +1797,13 @@ check('issues: the August problem cannot happen — removed senders, idle sender
   app.insert('Campaigns', [w.camp('c9', { sender_pool: 'expired@moveinsync.com' })]);
   app.insert('Queue', w.queued('c9', 'expired@moveinsync.com', 5, w.hoursAgo(2)));
   app.call('runIssueCheck_', now);
-  if (app.rows('Issues').length !== 0) throw new Error('raised issues for senders that are not meant to be sending: ' + JSON.stringify(app.rows('Issues').map((i) => i.subject_key)));
+  // ...but one whose approved days ended with mail still waiting IS a problem a person must see — once, and not as a dead agent
+  const first = app.rows('Issues').map((i) => i.subject_key);
+  if (first.join() !== 'window_lapsed:expired@moveinsync.com') throw new Error('an expired sender with 5 emails waiting should raise exactly one window issue: ' + JSON.stringify(first));
+  app.rows('Queue').forEach((q) => app.call('updateRow_', 'Queue', q.id, { status: 'cancelled' }));
+  app.call('runIssueCheck_', now);
+  if (app.rows('Issues').length !== 1 || app.rows('Issues')[0].state !== 'resolved') throw new Error('the window issue did not clear once nothing was waiting');
+  if (app.rows('Issues').filter((i) => i.state === 'open').length !== 0) throw new Error('raised issues for senders that are not meant to be sending: ' + JSON.stringify(app.rows('Issues').map((i) => i.subject_key)));
 
   // an open alert about a sender that has since been removed resolves itself on the next check
   app.insert('Issues', [{ id: 'old1', kind: 'agent_dead', subject_key: 'agent_dead:gone@gmail.com', sender_email: 'gone@gmail.com', people: 1,
@@ -1784,6 +1812,66 @@ check('issues: the August problem cannot happen — removed senders, idle sender
   const old = app.rows('Issues').find((i) => i.id === 'old1');
   if (r.resolved !== 1 || old.state !== 'resolved') throw new Error('a stale alert for a removed sender stayed open');
   if (app.call('buildHomeModel_', now).issues.length !== 0) throw new Error('Home still shows a resolved alert');
+});
+check('issues: a paused sender is shown with a Resume fix, an admin can resume it, and a lapse from long ago raises nothing', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com', { status: 'paused' }), w.sender('old@moveinsync.com', { sends_expire_at: w.hoursAgo(24 * 45) })]);
+  app.insert('Control', [{ key: 'sender_paused:asha@moveinsync.com', value: '3 of the last 40 emails bounced (7.5%, limit 3%)', updated_at: now, updated_by: 'system:bounce-rate-breach' }]);
+  app.insert('Campaigns', [w.camp('c1')]);
+  app.insert('Queue', [...w.queued('c1', 'asha@moveinsync.com', 4, w.hoursAgo(1)), ...w.queued('c1', 'old@moveinsync.com', 3, w.hoursAgo(24 * 40))]);
+  // the same bounces also sit in today's Health row; they must not raise a second, separate alert
+  app.insert('Health', [{ date: new Date().toISOString().slice(0, 10), sender_email: 'asha@moveinsync.com', sent: 40, bounced: 3, replied: 0, unsubscribed: 0, bounce_rate: 7.5, complaint_rate: 0 }]);
+  app.call('runIssueCheck_', now);
+  const keys = app.rows('Issues').map((i) => i.subject_key).sort().join();
+  if (keys !== 'sender_paused:asha@moveinsync.com') throw new Error('expected only the paused sender, got ' + keys);
+  const issue = app.rows('Issues')[0];
+  if (!/3 of the last 40 emails bounced/.test(issue.detail) || !/Nobody else is affected/.test(issue.detail)) throw new Error('the reason is not on the screen: ' + issue.detail);
+  const home = app.call('buildHomeModel_', now).issues[0];
+  if (!home.fixes.some((f) => f.id === 'resume_sender')) throw new Error('Home offers no Resume fix: ' + JSON.stringify(home.fixes));
+  app.call('resumePausedSender', 'asha@moveinsync.com');
+  if (app.rows('Senders').find((s) => s.email === 'asha@moveinsync.com').status !== 'active') throw new Error('Resume did not reactivate the sender');
+  app.call('runIssueCheck_', now);
+  if (app.rows('Issues').some((i) => i.state === 'open')) throw new Error('the issue stayed open after the sender was resumed');
+});
+check('the Checks step warns when a sender\'s approved days end before their share of the list is done', () => {
+  const me = 'vyom.chopra@moveinsync.com';
+  const app = seededCampaign_([me, 'asha@moveinsync.com']);
+  const csv = 'Email,First Name\n' + Array.from({ length: 100 }, (_, i) => `person${i}@example.com,P${i}`).join('\n');
+  const list = app.call('createListFromCsv', 'L', csv, 'l.csv');
+  const input = { subject: 'Quick note', preheader: 'A thought', bodySource: '<p>Hi {{firstName}},</p><p>Hello there.</p><p>Write to {{unsubscribe}} to stop.</p>',
+    senderPool: [me, 'asha@moveinsync.com'], listId: list.id };
+  const lines = (r) => r.checks.filter((c) => /^window:/.test(c.id));
+  if (lines(app.call('reviewDraft', input)).length !== 0) throw new Error('warned although no approval ends soon');
+  app.call('updateRow_', 'Senders', 'asha@moveinsync.com', { sends_expire_at: new Date(Date.now() + 864e5) });
+  const r = app.call('reviewDraft', input);
+  const w = lines(r);
+  if (w.length !== 1 || w[0].id !== 'window:asha@moveinsync.com' || w[0].level !== 'warn' || !/approval ends .* would take until/.test(w[0].text)) throw new Error('expected one warning for asha: ' + JSON.stringify(w));
+  if (!r.ok) throw new Error('a warning must not block the send');
+});
+check('tracking relay: a request line that cannot be parsed gets a 400 and does not stop the relay', async () => {
+  process.env.RELAY_NO_LISTEN = '1';
+  const { createRelay } = await import('../tracking-relay/server.mjs');
+  const net = await import('node:net');
+  const server = createRelay({ gatewayUrl: 'http://gateway.invalid/exec', fetchImpl: async () => ({ ok: true }) });
+  await new Promise((r) => server.listen(0, r));
+  const port = server.address().port;
+  const raw = (line) => new Promise((res) => {
+    const s = net.connect(port, '127.0.0.1', () => s.write(line + ' HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'));
+    let d = ''; s.on('data', (b) => { d += b; }); s.on('close', () => res(d.split('\r\n')[0])); s.on('error', () => res('error'));
+    setTimeout(() => { s.destroy(); res(d.split('\r\n')[0] || 'no answer'); }, 1500);
+  });
+  let crashed = null;
+  const onCrash = (e) => { crashed = e; };
+  process.on('uncaughtException', onCrash);
+  try {
+    const bad = await raw('GET //');
+    if (!/ 400 /.test(bad)) throw new Error('a request line that cannot be parsed was not answered with 400: ' + bad);
+    await new Promise((r) => setTimeout(r, 50));
+    if (crashed) throw new Error('the relay threw instead of answering: ' + crashed.message);
+    if (!/ 200 /.test(await raw('GET /healthz'))) throw new Error('the relay stopped answering after a bad request');
+    if (!/ 200 /.test(await raw('GET /o.gif?px=0123456789abcdef0123456789abcdef'))) throw new Error('the image stopped being served');
+  } finally { process.removeListener('uncaughtException', onCrash); server.close(); server.closeAllConnections && server.closeAllConnections(); }
 });
 check('issues: kill switch, release-needed, waiting-too-long and failed-stop are raised; a person pressing Stop is not a problem', () => {
   const w = issueWorld_();
@@ -2589,6 +2677,79 @@ check('a campaign is released on "no bounces" only if a bounce to its first emai
   if (health().ok) throw new Error('released although a first email bounced');
 });
 
+check('every permission the sender app asks Google for is explained in plain words, on the invite AND on the approval page', () => {
+  // The page once said "cannot read your inbox" while Google's screen also listed message headers, labels, filters and
+  // background running. Words and permissions now live side by side: adding a scope without words for it fails here.
+  const scopes = JSON.parse(readFileSync('agent/appsscript.json', 'utf8')).oauthScopes.map((s) => s.replace('https://www.googleapis.com/auth/', ''));
+  const words = {
+    'gmail.send': /send email as you/, 'script.send_mail': /send email as you/,
+    'gmail.settings.basic': /add labels and filters/, 'gmail.labels': /add labels and filters/,
+    'gmail.metadata': /see who an email is from and its subject/,
+    'userinfo.email': /see your email address/,
+    'script.scriptapp': /run by itself in the background, and talk to our outreach system/, 'script.external_request': /run by itself in the background, and talk to our outreach system/,
+  };
+  const page = readFileSync('agent/ui/Approve.html', 'utf8');
+  const app = createFakeApps(); app.bootstrap();
+  const invite = app.call('delegationInviteText', app.call('requestDelegation', 'asha@moveinsync.com', 14, 'Demo').id);
+  scopes.forEach((s) => {
+    if (!words[s]) throw new Error('"' + s + '" is requested but nothing explains it to the person approving — add words for it here, on the invite and on the page');
+    if (!words[s].test(invite)) throw new Error('the invite does not explain ' + s);
+    if (!words[s].test(page)) throw new Error('the approval page does not explain ' + s);
+  });
+  if (/cannot read your inbox/i.test(page)) throw new Error('the approval page again says "cannot read your inbox", which Google\'s own screen contradicts');
+  if (!/can't open or read what your emails say/.test(page) || !/can't open or read what your emails say/.test(invite)) throw new Error('the page and invite must both say what the tool still cannot do');
+});
+check('outside test access is closed: no account outside the company domain can take part, and a leftover row for one cannot send', () => {
+  // To reopen it on purpose for a test, change these three together and revert after (see shared/Config.gs): the list, the
+  // manifest access, and this check.
+  const cfg = vm.createContext({});
+  vm.runInContext(readFileSync('shared/Config.gs', 'utf8') + '\n__cfg = { external: EXTERNAL_TEST_DELEGATORS, seeds: SEED_MAILBOXES };', cfg);
+  if (cfg.__cfg.external.length) throw new Error('EXTERNAL_TEST_DELEGATORS is not empty — an account outside the domain can approve sending: ' + cfg.__cfg.external.join(', '));
+  const outside = cfg.__cfg.seeds.filter((a) => !/@moveinsync\.com$/.test(a));
+  if (outside.length) throw new Error('a seed mailbox is outside the company domain: ' + outside.join(', '));
+  const manifest = JSON.parse(readFileSync('agent/appsscript.json', 'utf8'));
+  if (manifest.webapp.access !== 'DOMAIN') throw new Error('the sender app is open to ' + manifest.webapp.access + ', not just the company domain');
+  const gw = createFakeApps({ project: 'gateway' }); gw.bootstrap();
+  const hash = gw.call('sha256Hex_', 'k');
+  const row = (email) => ({ email, display_name: 'x', status: 'active', secret_hash: hash, timezone: 'Asia/Kolkata', ramp_start_date: new Date(Date.now() - 30 * 864e5), last_heartbeat: new Date(), sends_expire_at: '' });
+  gw.insert('Senders', [row('vyom2724@gmail.com'), row('a@moveinsync.com')]);
+  gw.insert('Campaigns', [{ id: 'c1', name: 'T', status: 'running', subject: 's', preheader: 'p', body_source: 'b {{unsubscribe}}', sender_pool: 'vyom2724@gmail.com', tz_mode: 'sender' }]);
+  gw.insert('Recipients', [{ id: 'c1-r1', campaign_id: 'c1', email: 'p@example.com', status: 'scheduled', custom: {} }]);
+  gw.insert('Queue', [{ id: 'q1', campaign_id: 'c1', recipient_id: 'c1-r1', sender_email: 'vyom2724@gmail.com', due_at_utc: new Date(Date.now() - 60000), status: 'pending', attempts: 0 }]);
+  if (gw.call('pollDueJobs', 'vyom2724@gmail.com', 'k').length !== 0) throw new Error('a leftover outside account was handed work');
+  if (gw.call('heartbeat', 'vyom2724@gmail.com', 'k', 'v', {}).status === 'active') throw new Error('a leftover outside account is told it is active');
+  if (gw.call('senderState_', gw.rows('Senders')[0]).canSend) throw new Error('senderState_ says a leftover outside account can send');
+  if (!gw.call('senderState_', gw.rows('Senders')[1]).canSend) throw new Error('a company account can no longer send');
+});
+check('a line break in a merge value or name can never start a new mail header (no Bcc through a CSV cell)', () => {
+  const ctx = vm.createContext({ Buffer });
+  vm.runInContext(readFileSync('shared/Mime.gs', 'utf8'), ctx);
+  const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+  const headerNames = (raw) => raw.split('\r\n\r\n')[0].split('\r\n').map((l) => l.split(':')[0]);
+  const build = (o) => ctx.buildMimeMessage_({ fromDisplayName: 'Asha', fromEmail: 'asha@moveinsync.com', toEmail: 'ann@example.com', replyTo: 'r@moveinsync.com',
+    subject: 'Hello', html: '<p>hi</p>', text: 'hi', ...o }, b64, () => 'u-u');
+  const expected = ['From', 'To', 'Reply-To', 'Subject', 'MIME-Version', 'Content-Type'].join();
+  [{ subject: 'Note for Acme\r\nBcc: victim@evil.example' }, { subject: 'Note\nBcc: victim@evil.example' },
+    { fromDisplayName: 'Asha\r\nBcc: victim@evil.example' }, { replyTo: 'r@x.com\r\nBcc: victim@evil.example' },
+    { toEmail: 'ann@example.com\r\nBcc: victim@evil.example' }, { subject: 'a\u2028Bcc: victim@evil.example' },
+  ].forEach((o) => {
+    const raw = build(o);
+    if (headerNames(raw).join() !== expected) throw new Error('an injected header got through for ' + JSON.stringify(o) + ': ' + headerNames(raw).join());
+  });
+  if (!/^Subject: Hello$/m.test(build({}))) throw new Error('an ordinary subject changed');
+  if (!/^Subject: Note for Acme Bcc: victim/m.test(build({ subject: 'Note for Acme\r\nBcc: victim@evil.example' }))) throw new Error('the text was dropped instead of flattened');
+});
+check('the invite tells a new sender what Google will ask for, before Google asks', () => {
+  const app = createFakeApps();
+  app.bootstrap();
+  const made = app.call('requestDelegation', 'asha@moveinsync.com', 14, 'Demo');
+  const text = app.call('delegationInviteText', made.id);
+  [/send email as you/, /labels and filters/, /replied or an email bounced/, /can't open or read/, /Select all/].forEach((re) => {
+    if (!re.test(text)) throw new Error('the invite no longer explains: ' + re);
+  });
+  if (!text.includes(made.approvalUrl)) throw new Error('the approval link is missing');
+});
+
 /** Loads agent/Signals.gs for its pure helpers. */
 function loadAgentSignals_() {
   const ctx = {};
@@ -2615,14 +2776,81 @@ check('reply signal handling: reportSignals updates status and cancels remaining
     throw new Error('reply matching does not go through Message-ID / In-Reply-To');
 });
 
-check('bounce rate > 3% halts all campaigns: recordBounceAndCheckHalt_ compares against GOVERNANCE.bounceRateHaltPct and trips the kill switch', () => {
-  const src = readFileSync('gateway/AgentApi.gs', 'utf8');
-  if (!/bounceRate\s*>\s*GOVERNANCE\.bounceRateHaltPct/.test(src))
-    throw new Error('no threshold comparison against GOVERNANCE.bounceRateHaltPct');
-  if (!/setKillSwitch_\(true/.test(src))
-    throw new Error('breach does not actually trip the global kill switch');
+/** A gateway with two active senders; sender a has 12 emails sent in the last hour, each traceable by Message-Id. */
+function bounceWorld_() {
+  const gw = createFakeApps({ project: 'gateway' }); gw.bootstrap();
+  const SECRET = 'k';
+  const now = new Date();
+  const sender = (email) => ({ email, display_name: email.split('@')[0], status: 'active', secret_hash: gw.call('sha256Hex_', SECRET), timezone: 'Asia/Kolkata',
+    ramp_start_date: new Date(now - 30 * 864e5), last_heartbeat: now, sends_expire_at: '' });
+  gw.insert('Senders', [sender('a@moveinsync.com'), sender('b@moveinsync.com')]);
+  gw.insert('Campaigns', [{ id: 'c1', name: 'T', status: 'running', subject: 's', preheader: 'p', body_source: 'b {{unsubscribe}}', sender_pool: 'a@moveinsync.com,b@moveinsync.com', tz_mode: 'sender' }]);
+  const recips = [], queue = [];
+  for (let i = 0; i < 12; i++) {
+    recips.push({ id: 'c1-r' + i, campaign_id: 'c1', email: 'p' + i + '@example.com', status: 'sent', custom: {} });
+    queue.push({ id: 'c1-r' + i + '-q', campaign_id: 'c1', recipient_id: 'c1-r' + i, sender_email: 'a@moveinsync.com', due_at_utc: now, status: 'sent',
+      sent_at: new Date(now - 3600e3), sent_message_id: '<m' + i + '@x>' });
+  }
+  gw.insert('Recipients', recips); gw.insert('Queue', queue);
+  const signal = (kind, i) => gw.call('reportSignals', 'a@moveinsync.com', SECRET, [{ kind, gmail_message_id: kind + i, in_reply_to: '<m' + i + '@x>', from_header: 'someone@example.com' }]);
+  const status = (e) => gw.rows('Senders').find((s) => s.email === e).status;
+  return { gw, SECRET, now, signal, status };
+}
+check('bounces: one stray bounce changes nothing; repeated bounces pause THAT sender only, and everyone else keeps sending', () => {
+  const w = bounceWorld_();
+  w.signal('bounce', 0);
+  if (w.status('a@moveinsync.com') !== 'active') throw new Error('a single bounce paused the sender');
+  w.signal('bounce', 1);
+  if (w.status('a@moveinsync.com') !== 'paused') throw new Error('2 bounces in 12 sends did not pause the sender');
+  if (w.status('b@moveinsync.com') !== 'active') throw new Error('another sender was stopped by a bounce that was not theirs');
+  if (w.gw.call('isKillSwitchOn_')) throw new Error('a bounce switched everything off');
+  const why = w.gw.rows('Control').find((c) => c.key === 'sender_paused:a@moveinsync.com');
+  if (!why || !/2 of the last 12 emails bounced/.test(why.value)) throw new Error('the reason is not recorded: ' + JSON.stringify(why));
+  if (w.gw.call('pollDueJobs', 'a@moveinsync.com', w.SECRET).length !== 0) throw new Error('a paused sender was handed work');
 });
-
+check('bounces count by the days since the send, not "today": a bounce that comes back the next morning still counts', () => {
+  const w = bounceWorld_();
+  const yesterday = new Date(Date.now() - 20 * 3600e3);
+  w.gw.insert('Signals', [{ ts: yesterday, sender_email: 'a@moveinsync.com', kind: 'bounce', gmail_message_id: 'old', in_reply_to: '<m9@x>', from_header: 'x', matched_recipient_id: 'c1-r9' }]);
+  w.signal('bounce', 0);
+  if (w.status('a@moveinsync.com') !== 'paused') throw new Error('last night\'s bounce was not counted with this morning\'s');
+});
+check('bounces: a bounced address is on the never-email list, and a person must resume a paused sender (counting starts again)', () => {
+  const w = bounceWorld_();
+  w.signal('bounce', 3);
+  const row = w.gw.rows('Suppression').find((s) => s.email === 'p3@example.com');
+  if (!row || row.reason !== 'bounce') throw new Error('a bounced address was not suppressed: ' + JSON.stringify(w.gw.rows('Suppression')));
+  if (w.gw.rows('Recipients').find((r) => r.id === 'c1-r3').status !== 'bounced') throw new Error('the person was not marked bounced');
+  w.signal('bounce', 4);
+  if (w.status('a@moveinsync.com') !== 'paused') throw new Error('not paused');
+  const spin = Date.now() + 5; while (Date.now() < spin) { /* make "after the resume" strictly later */ }
+  if (!w.gw.call('resumeSender_', 'a@moveinsync.com', 'admin@moveinsync.com')) throw new Error('could not resume');
+  if (w.status('a@moveinsync.com') !== 'active') throw new Error('resume did not reactivate the sender');
+  if (w.gw.call('resumeSender_', 'a@moveinsync.com', 'admin@moveinsync.com')) throw new Error('resuming a sender that is not paused should do nothing');
+  w.signal('bounce', 5); w.signal('bounce', 6);
+  if (w.status('a@moveinsync.com') !== 'active') throw new Error('bounces from before the resume, or too few new sends, paused it again');
+  w.gw.insert('Queue', Array.from({ length: 10 }, (_, i) => ({ id: 'n' + i, campaign_id: 'c1', recipient_id: 'c1-r' + i, sender_email: 'a@moveinsync.com', due_at_utc: new Date(),
+    status: 'sent', sent_at: new Date(Date.now() + 1000), sent_message_id: '<n' + i + '@x>' })));
+  w.signal('bounce', 7);
+  if (w.status('a@moveinsync.com') !== 'paused') throw new Error('it was not paused again after enough new bounces');
+});
+check('a reply or bounce writes the suppression FIRST, so a failure part-way still leaves the person protected', () => {
+  const w = bounceWorld_();
+  w.gw.eval("var __realUpdateRow = updateRow_; updateRow_ = function (tab, key, patch) { if (tab === 'Recipients') throw new Error('sheet write failed'); return __realUpdateRow(tab, key, patch); };");
+  ['reply', 'bounce'].forEach((kind, n) => {
+    try { w.signal(kind, 5 + n); } catch (e) { /* the failure is the point */ }
+    if (!w.gw.rows('Suppression').some((s) => s.email === 'p' + (5 + n) + '@example.com')) throw new Error('a failed write after a ' + kind + ' left the person mailable');
+  });
+});
+check('a reply holds that person out of every later campaign (the agent cannot read a reply, so it cannot tell "stop" from "interested")', () => {
+  const w = bounceWorld_();
+  w.gw.insert('Queue', [{ id: 'later', campaign_id: 'c1', recipient_id: 'c1-r5', sender_email: 'a@moveinsync.com', due_at_utc: new Date(), status: 'pending', attempts: 0 }]);
+  w.signal('reply', 5);
+  const row = w.gw.rows('Suppression').find((s) => s.email === 'p5@example.com');
+  if (!row || row.reason !== 'replied') throw new Error('a replier was not held back: ' + JSON.stringify(w.gw.rows('Suppression')));
+  if (w.gw.rows('Queue').find((q) => q.id === 'later').status !== 'cancelled') throw new Error('mail still queued to a replier was not cancelled');
+  if (w.status('a@moveinsync.com') !== 'active') throw new Error('a reply paused the sender');
+});
 check('unsubscribe signal handling: reportSignals adds a permanent suppression and cancels pending sends globally', () => {
   const src = readFileSync('gateway/AgentApi.gs', 'utf8');
   if (!/addSuppression_\(/.test(src) || !/cancelPendingQueueForEmail_\(/.test(src))
@@ -3008,6 +3236,8 @@ check('contact files: the sample template\'s headings are all ones the importer 
 
 check('test emails are spread over minutes per sender, and show a real recipient\'s details instead of the placeholder "Sam"', () => {
   const w = autoWorld_({ senders: [ADMIN_USER, 'asha@moveinsync.com'], people: 6 });
+  // Only one company inbox is configured now that the personal Gmail seed is gone; spreading needs at least two to be observable.
+  w.app.eval("SEED_MAILBOXES.push('seed-outlook@moveinsync.com')");
   w.start(); w.advance();
   const seeds = w.seeds();
   if (seeds.length < 4) throw new Error('expected test emails from both senders to several inboxes, got ' + seeds.length);

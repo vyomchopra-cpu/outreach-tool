@@ -107,28 +107,70 @@ function handleTrackingPixel_(e) {
  * javascript: and data:, which some clients would execute.
  */
 function handleTrackedLink_(e) {
-  const target = String(e.parameter.u || '');
-  const safe = /^https?:\/\//i.test(target);
-
-  try {
-    const row = queueRowForTrackingId_(e.parameter.ln);
-    if (row && safe) recordTrackingEvent_('click', row, target, e.parameter.ua || '');
-  } catch (err) {
-    console.error('[tracking] link: ' + err.message);
+  const link = resolveTrackedLink_(e);
+  if (link.allowed && link.row) {
+    try { recordTrackingEvent_('click', link.row, String(e.parameter.u), e.parameter.ua || ''); } catch (err) { console.error('[tracking] link: ' + err.message); }
   }
-
-  if (!safe) {
+  if (!link.allowed) {
     return HtmlService.createHtmlOutput('<p>That link is not valid.</p>');
   }
   // Apps Script cannot emit a 302, so this is a client-side hop. Kept
   // deliberately minimal and with a visible fallback link, so a client that
   // blocks the redirect still gets the person where they were going.
-  const escaped = target.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const escaped = String(e.parameter.u).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   return HtmlService.createHtmlOutput(
     '<!doctype html><meta http-equiv="refresh" content="0;url=' + escaped + '">'
     + '<p style="font-family:sans-serif">Taking you there… '
     + '<a href="' + escaped + '">continue</a></p>'
   ).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+// A backslash is read as a slash by browsers, and a space or line break can hide a second address, so none of them may appear.
+const UNSAFE_URL_CHARS_RE = /[\\\s\u0000-\u001f]/;
+function isCleanWebUrl_(url) {
+  return /^https?:\/\//i.test(url) && !UNSAFE_URL_CHARS_RE.test(url);
+}
+
+/**
+ * Decides one tracked-link request: { allowed, row }. It forwards only a real send to an address that campaign's own email links
+ * to; without both, this is an open redirect on a Google-owned domain. If the Sheet cannot be read at all we cannot check, and a
+ * dead link in mail sent under a person's name is worse than the narrow risk, so only that failure lets a clean link through
+ * (and records nothing).
+ */
+function resolveTrackedLink_(e) {
+  const target = String(e.parameter.u || '');
+  if (!isCleanWebUrl_(target)) return { allowed: false, row: null };
+  try {
+    const row = queueRowForTrackingId_(e.parameter.ln);
+    return { allowed: !!row && trackedTargetBelongsTo_(row, target), row: row };
+  } catch (err) {
+    console.error('[tracking] link lookup: ' + err.message);
+    return { allowed: true, row: null };
+  }
+}
+
+/** The host of an http(s) address, lower-cased, ignoring any user:pass@ in front of it. '' if it has none. */
+function hostOfUrl_(url) {
+  const m = String(url).match(/^https?:\/\/(?:[^\/?#@]*@)?([^\/?#:]+)/i);
+  return m ? m[1].toLowerCase() : '';
+}
+
+/**
+ * Is this address one the campaign's own email links to? Compared by host, so a per-person path or query still works.
+ * The target must already have passed isCleanWebUrl_, so a browser cannot read it differently from this parser.
+ * A campaign whose links are themselves merge tags has no fixed hosts to compare, so only the send itself is checked.
+ */
+function trackedTargetBelongsTo_(queueRow, target) {
+  const want = hostOfUrl_(target);
+  if (!want) return false;
+  const campaign = findRow_('Campaigns', queueRow.campaign_id);
+  if (!campaign) return false;
+  const source = String(campaign.body_source || '');
+  if (/href\s*=\s*["']\s*\{\{/i.test(source)) return true;
+  const re = /https?:\/\/(?:[^\/?#@"'\s<>]*@)?([^\/?#:"'\s<>]+)/gi;
+  let m;
+  while ((m = re.exec(source))) { if (m[1].toLowerCase() === want) return true; }
+  return false;
 }
 
 /** True when a doGet is a tracking request rather than someone opening the endpoint in a browser. */

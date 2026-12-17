@@ -96,7 +96,7 @@ export function createFakeApps(options = {}) {
       newTrigger: (fn) => { const b = { timeBased() { return b; }, everyMinutes() { return b; }, create() { state.triggers.push(fn); } }; return b; },
     },
     ContentService: { createTextOutput: (t) => ({ t, setMimeType() { return this; } }), MimeType: { TEXT: 'TEXT', JSON: 'JSON' } },
-    HtmlService: { createHtmlOutput: (h) => ({ h }) },
+    HtmlService: { createHtmlOutput: (h) => ({ h, setXFrameOptionsMode() { return this; } }), XFrameOptionsMode: { ALLOWALL: 'ALLOWALL' } },
     Utilities: {
       getUuid: () => randomUUID(),
       sleep() {},

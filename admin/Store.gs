@@ -187,6 +187,40 @@ function setKillSwitch_(on, actor) {
   logEvent_(actor, 'halt', { detail: { action: on ? 'kill_switch_on' : 'kill_switch_off' } });
 }
 
+/**
+ * Stops ONE sender and nobody else. A sender whose mail is bouncing is a problem with that sender's list or reputation;
+ * it is no reason to stop every other person's campaigns. The reason is kept in Control so the console can say why, and
+ * only a person puts the sender back (resumeSender_), which also restarts the count of bounces that led here.
+ */
+/** Why a sender was paused ('' if it is not). The Control keys for pausing live only in this file. */
+function senderPauseReason_(email) {
+  const row = findRow_('Control', 'sender_paused:' + email);
+  return row && row.value ? String(row.value) : '';
+}
+/** When a person last resumed this sender (ms since epoch, 0 if never); bounces before it no longer count. */
+function bounceBaselineMs_(email) {
+  const row = findRow_('Control', 'bounce_baseline:' + email);
+  return row && row.value ? new Date(row.value).getTime() : 0;
+}
+function pauseSender_(email, reason, actor) {
+  const row = findRow_('Senders', email);
+  if (!row || row.status !== 'active') return false;
+  updateRow_('Senders', email, { status: 'paused' });
+  upsertRow_('Control', { key: 'sender_paused:' + email, value: reason, updated_at: new Date(), updated_by: actor });
+  logEvent_(actor, 'halt', { senderEmail: email, detail: { action: 'sender_paused', reason: reason } });
+  return true;
+}
+function resumeSender_(email, actor) {
+  const row = findRow_('Senders', email);
+  if (!row || row.status !== 'paused') return false;
+  updateRow_('Senders', email, { status: 'active' });
+  const now = new Date();
+  upsertRow_('Control', { key: 'sender_paused:' + email, value: '', updated_at: now, updated_by: actor });
+  // Bounces before this moment were looked at by a person; only new ones count towards pausing again.
+  upsertRow_('Control', { key: 'bounce_baseline:' + email, value: now.toISOString(), updated_at: now, updated_by: actor });
+  logEvent_(actor, 'admin_action', { senderEmail: email, detail: { action: 'sender_resumed' } });
+  return true;
+}
 // Columns holding structured data — JSON-stringified on write, parsed on read.
 const JSON_COLUMNS = {
   Recipients: ['custom'],

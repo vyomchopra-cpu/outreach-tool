@@ -15,12 +15,32 @@ belongs in the commit message and the file it touched, not here.
 ## [Unreleased]
 
 ### Changed
+- **The approval page now says what Google's screen says.** It used to say the tool "cannot read your inbox" and mention only sending. It now
+  lists everything the permission screen covers (send as you, labels and filters, who an email is from and its subject, your email
+  address, running in the background), and what the tool still cannot do. A check fails if a permission is added without words for it.
+- **Outside test access is closed.** The Gmail test account can no longer approve or send, the sender app is back to company accounts
+  only, and test emails no longer go to a personal Gmail inbox (they carry a real person's name and company). Any leftover row for an
+  outside account is refused at the gateway even if the Sheet still shows it as active.
+- **A bounce now pauses only the sender it happened to.** It used to switch off sending for everyone. The check also looks at the last
+  7 days instead of "today", so a bounce that comes back the next morning counts, and one stray bounce no longer stops anything:
+  it takes 2 bounces, 10 sends and over 3%. The paused sender shows on Home with a Resume button.
+- **A bounced address is never emailed again**, by any campaign. Before, it only showed as "already emailed".
+- **Anyone who replies is held out of later campaigns.** We cannot read a reply to tell "stop" from "interested", so every reply counts.
+  To release someone, delete their row on the Suppression tab.
+- **The Checks step warns when a sender's approved days end before their part of the list is done**, and Home shows a sender whose
+  days have ended with emails still waiting.
 - **Opens are counted through our own address.** The tracking image in new emails loads from `links.moveinsync.com` as a
   real image, so the Opens tile no longer says "counted via a Google address". Emails already sent are unaffected.
 - **Senders are asked for one more permission: adding labels to their Gmail.** It is needed to sort replies, bounces and
   opt-outs, and cannot read emails. Existing senders open their `?repair=1` link once to allow it.
+- **New senders are asked for less, and told what to expect.** The "see your personal info" permission is gone, as nothing
+  used it, and the invite message now lists what Google's screen will ask for.
 
 ### Fixed
+- **A line break in a name or a CSV cell could add a hidden recipient.** A cell such as `Acme⏎Bcc: someone@else.com` merged into a subject
+  became a real Bcc header. Every mail header is now flattened to one line.
+- **Tracked links could be used to send people anywhere.** A link now forwards only for a real send, and only to a website that email links to.
+- **One malformed web request could stop the open-tracking address from counting any opens.** It now answers with an error and carries on.
 - **Bounces could show as 0% when nobody could see them.** Turning on the Gmail API was enough for the console to call
   bounces "measured", and an automatic campaign could release the rest of its list on "no bounces". Both now need a sender
   whose labels, filters and inbox check really work, and emails whose bounces can be matched to a person.

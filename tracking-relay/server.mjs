@@ -58,7 +58,13 @@ export function createRelay({ gatewayUrl = DEFAULT_GATEWAY_URL, fetchImpl = fetc
   }
 
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://relay');
+    // A request line like "GET //" makes new URL() throw. Uncaught, that ends the whole process — one stranger's request
+    // would stop every open from being counted — so a bad address is answered, not thrown.
+    let url;
+    try { url = new URL(req.url, 'http://relay'); } catch (e) {
+      res.writeHead(400, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+      return res.end('bad request');
+    }
     // The platform routes a context path to the service (for example /pixel) and may or may not strip it before the
     // request arrives, so the routes match by their ending: /o.gif, /pixel/o.gif, /healthz, /pixel/healthz all work.
     const path = url.pathname.replace(/\/+$/, '');
