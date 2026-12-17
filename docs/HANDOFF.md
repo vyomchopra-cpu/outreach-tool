@@ -72,6 +72,34 @@ Deliberately NOT applied:
   only in `admin/Store.gs` behind `senderPauseReason_` / `bounceBaselineMs_`. Revisit at the next versioned release.
 - Splitting `test/qa.mjs` (3.4k lines, one file with the shared `check` harness) by area — a separate, mechanical change.
 
+## Live state, 2026-12-17 about 15:20 IST (read from the Sheet, nothing was changed)
+Context: the user (Vyom) is running the first real test campaign, **Test_1** (id `c1e088cac`, 6 people, auto mode, requested and run by Vyom, **sending as
+anamika.sinha@moveinsync.com**), to prove the flow on someone else's ID. Switching Claude accounts mid-session; this section is the hand-over.
+- Anamika approved via the invite link at 09:20 UTC but her sender app only started checking in at ~09:40 UTC (it had to be run once; her `?tick=1` link
+  runs a poll in the browser and shows "Worked" or the error). Her Senders row now shows agent_version 0.21.0 and recent heartbeats, **but
+  `capabilities.signals = false`** (gmailApi true): replies and bounces are NOT visible for her yet, so the page says "Can't see replies/bounces yet".
+  Her window ends 2026-12-25.
+- Test_1 is in **canary_wait** (note "First sends scheduled — checking them before the rest go out"). The test email reached Vyom (seed sent 09:40:44 UTC).
+  Five prospect rows are `pending` in Queue (attempts 0), one person still unscheduled. After the five send there is a 60-minute soak, then
+  release: automatic only if >=95% of the list is verified safe (signals are off), otherwise the page says "Needs a person" and Vyom releases the rest by hand.
+- The Sheet is `SHEET_ID` in `admin/Store.gs`. The Google Sheets connector's get_values worked (it failed twice, then succeeded). Do not read `Senders` column I
+  (secret_hash). Campaigns, Queue, Senders, Suppression, Control, Events are the useful tabs.
+- A "5 emails more than an hour late" alert email arrived at 15:14 IST. **It is a false alarm** (see finding 1), not a dead app.
+- `vyom2724@gmail.com` is still an active Senders row (expires 2026-12-25) until revoked in Admin → Access → "stop".
+
+### Found in live testing, NOT fixed yet (each wants a test that fails on today's code)
+1. **Mid-day launch schedules sends in the past.** `planForSender_` (`admin/Schedule.gs`) anchors on "now" only when `interval_minutes` is set; otherwise
+   `jitteredSlotMinutes_` slots start from 09:00 local. Test_1 was launched at 15:14 IST, so its slots were 10:02–13:32 IST. Consequences: (a) the
+   `queue_backlog` detector (`admin/Issues.gs`, MONITOR_WINDOW_MIN = 60) fires the instant the batch is scheduled; (b) `pollDueJobs` hands every overdue row to
+   the agent at once, and the agent has no spacing between sends (only a retry sleep in `agent/CentralClient.gs`), so the batch goes out in a burst, defeating the
+   "slowly, jittered" design. Fix: for today's slots, start no earlier than now (as the interval branch already does) and spread over what remains of the window.
+2. **Approval counts as a check-in.** `approveDelegation` stamps `last_heartbeat`, so `senderState_.stale` is false for 30 minutes after approval even if the app never
+   ran; the campaign then started the test email against a dead app. The "Test emails sent from N sender(s)" note really means queued, and the "is each sender's
+   app running?" warning waits 2 hours (AUTO_SEED_WAIT_MINUTES). Fix: do not stamp last_heartbeat at approval; word the note "queued"; shorten the wait.
+3. The alert email's restart text links to the admin console URL, not the sender's own restart link.
+4. Anamika's `signals=false` with the Gmail API reachable: find out which probe fails on her Diagnostics page (labels, filters, or "an inbox check in the last hour").
+Earlier fixed in this session and deployed: invite link now says "already approved" instead of asking again (PR #3, merged `5499b96`, gateway @37, agent @44, console @51).
+
 ## What is still open (after the 2026-12-17 deploy)
 1. Relay: whoever owns the platform behind `links.moveinsync.com` redeploys `tracking-relay/` (see `tracking-relay/README.md`).
 2. In the console, revoke the `vyom2724@gmail.com` approval (the code now refuses it, but the Sheet row stays).
@@ -109,6 +137,8 @@ the table above (decoded from each URL).
 ---
 ## Working notes for the next assistant
 - The user (Vyom) wants direct answers, and tests that fail on the old code. Pushing, deploying and anything outward-facing is confirmed first.
+- Standing preferences from this session: confirm before merging, deploying or anything outward-facing (the user then says "merge and deploy" explicitly each time);
+  explain in plain words, state what was and was not verified; do not probe the live relay with a malformed URL (the old relay crashes on it).
 - Branch workflow so far: work on a branch, one commit, PR to `master`. Commit trailer used: `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
 - Before editing any `.gs` that exists under `shared/`, edit the `shared/` copy, never `admin/shared/` (generated).
 - Useful pointers: `docs/SCHEMA.md` (tabs and columns), `docs/AUTO_FLOW.md` (the Send flow), `docs/TEST_PLAN.md` (manual checks), `docs/RELEASE_PROCESS.md`.
