@@ -511,7 +511,15 @@ check('the tracked-link endpoint is not an open redirect: it forwards only a rea
     { id: 'q2', campaign_id: 'c2', recipient_id: 'r2', sender_email: 'a@moveinsync.com', status: 'sent', tracking_id: 'def456' },
   ]);
   const go = (ln, u) => String(gw.call('handleTrackedLink_', { parameter: { ln, u } }).h);
-  const forwards = (h) => /http-equiv="refresh"/.test(h);
+  const forwards = (h) => /window\.top\.location\.replace\(/.test(h);
+  // The page runs inside Google's frame: anything that moves only the frame shows "refused to connect" on sites that
+  // refuse to be framed (moveinsync.com does). It must move the whole tab, and its button must open in the whole tab.
+  const page = String(gw.call('trackedLinkPage_', 'https://www.moveinsync.com/demo?x=1&utm=2'));
+  if (/http-equiv="refresh"/i.test(page)) throw new Error('the hop still moves only the frame (meta refresh)');
+  if (!/<base target="_top">/.test(page) || !/<a href="https:\/\/www\.moveinsync\.com\/demo\?x=1&amp;utm=2" target="_top"/.test(page)) throw new Error('the Continue button does not open in the whole tab');
+  if (!page.includes('window.top.location.replace("https://www.moveinsync.com/demo?x=1&utm=2")')) throw new Error('the hop does not move the whole tab to the exact address');
+  const sneaky = String(gw.call('trackedLinkPage_', 'https://www.moveinsync.com/"></script><script>alert(1)</script>'));
+  if (/<\/script><script>alert/.test(sneaky)) throw new Error('an address can break out of the page');
   if (!forwards(go('abc123', 'https://www.moveinsync.com/demo?x=1&utm=2'))) throw new Error('a real link in a real send stopped working');
   if (gw.rows('Tracking').filter((r) => r.kind === 'click').length !== 1) throw new Error('the click was not recorded');
   const refused = {
