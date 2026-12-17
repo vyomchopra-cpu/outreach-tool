@@ -3,8 +3,23 @@
 Rewritten 2026-12-17. Read this cold: it assumes nothing carried over from the conversations that produced it. The August 2026 version of
 this file described the first build and one IT blocker; that is long resolved, so it was replaced.
 
-## Update, 2026-12-17 night — read this first (version 0.23.0, **merged and deployed**)
-**Live now is 0.23.0** (PR #8 merged as `c8784ff`; deployed gateway @41, agent @48, console @55). `master` matches what is live.
+## Update, 2026-12-17 later that night — read this first (version 0.24.0, **deployed**)
+**Live now is 0.24.0** (PR #10 merged as `b4b7fcd`; deployed gateway @42, agent @49, console @56 with `scripts/deploy-all.sh`).
+After this deploy, NOT yet confirmed: the console opened once (adds the `Campaigns.preflight_overrides` column), senders showing 0.24.0
+on Health, and the new button clicked through in the live console.
+
+New in 0.24.0: **an admin can waive two content rules for one campaign** (`node test/qa.mjs` → **204 passed**).
+- **Which rules:** `unsubscribe_present` (no opt-out line) and `link_limit` (more than one link), and no others (`preflightOverridable_`,
+  `admin/Preflight.gs`). Both still block everyone by default.
+- **Path:** Checks step (`admin/ui/NewCampaign.html`, "Send anyway (admin)") → `reviewDraft` marks the line `overridden` → `startAutoCampaign`
+  → `createCampaign_` saves `Campaigns.preflight_overrides` and logs `config_change` / `preflight_override` → `runPreflight_` turns a waived
+  failure into a non-blocking one, so the launch gates agree with the Checks step.
+- **Members:** never offered it; a waiver they send is dropped in `reviewDraft_`, `assertMemberMaySend_` and `createCampaign_`.
+- **Know:** a campaign waived past the opt-out rule goes out with no opt-out address in the body. The simple editor still adds the line
+  itself, so that waiver only matters in HTML mode. The old Launch screen honours a saved waiver but cannot set one.
+
+## Update, 2026-12-17 night (version 0.23.0, merged and deployed)
+**Live then was 0.23.0** (PR #8 merged as `c8784ff`; deployed gateway @41, agent @48, console @55). `master` matches what is live.
 After this deploy, NOT yet confirmed: the console opened once (adds the two Campaigns columns and the `Attachments` tab), senders showing 0.23.0 on Health.
 
 New in 0.23.0: **one optional attached file per campaign** (`node test/qa.mjs` → **203 passed**).

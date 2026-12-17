@@ -14,6 +14,8 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
+## [0.24.0] — 2026-12-17 (deployed: gateway @42, agent @49, console @56)
+
 ### Added
 - **An admin can send past two content rules, one campaign at a time.** On the Checks step, "The message has no opt-out
   line" and "Too many links for a first email" now carry a **Send anyway (admin)** button. It asks once, says what is being
