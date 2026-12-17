@@ -148,7 +148,7 @@ function callCentralRaw_(action, args) {
       followRedirects: true,
     });
     const code = response.getResponseCode();
-    const text = response.getContentText();
+    const text = response.getContentText('UTF-8'); // the email's HTML and subject arrive in this answer: never guess the charset
 
     try {
       return JSON.parse(text); // structured answer, success or not — done either way

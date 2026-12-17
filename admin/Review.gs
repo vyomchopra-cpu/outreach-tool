@@ -72,7 +72,7 @@ function reviewDraft_(input, actor, now, role) {
   } else {
     people = listSummary_(input.listId);
     const left = [];
-    if (people.suppressed) left.push(people.suppressed + ' asked not to be emailed');
+    Array.prototype.push.apply(left, people.skippedLines || []);
     if (people.risky) left.push(people.risky + ' look risky');
     add('list', people.sendable > 0 ? 'ok' : 'block',
       people.sendable > 0

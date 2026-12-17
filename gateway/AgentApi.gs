@@ -738,8 +738,10 @@ function retireRecipient_(recipient, status, suppressionReason, source, cancelRe
 }
 /**
  * Tier B in practice: appends the header-only signal row, then reacts —
- * reply cancels remaining sends to that person, bounce feeds the circuit
- * breaker, unsubscribe adds a permanent global suppression. Never reads or
+ * a reply or bounce retires that person (a global Suppression row, so no
+ * later campaign mails them either, plus their pending sends cancelled),
+ * bounce also feeds the circuit breaker, unsubscribe adds a permanent global
+ * suppression. Never reads or
  * stores a message body (docs/SCHEMA.md Signals has no body-shaped column,
  * and test/qa.mjs asserts that structurally).
  */

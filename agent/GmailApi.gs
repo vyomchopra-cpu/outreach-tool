@@ -24,9 +24,18 @@ function gmailFetch_(path, method, payload) {
   return body;
 }
 
+/**
+ * Base64 of a string's UTF-8 bytes. Utilities.base64Encode(string) with no charset does NOT use UTF-8: every character
+ * outside plain ASCII (· × • – ’ and the non-breaking space) comes out as "?", in the subject and in the body, while
+ * the MIME part still says charset="UTF-8". Every text part of the message is encoded here, never with the bare call.
+ */
+function base64Utf8_(text) {
+  return Utilities.base64Encode(String(text == null ? '' : text), Utilities.Charset.UTF_8);
+}
+
 /** Builds and sends one email. Returns the Gmail message id and RFC Message-ID header value. */
 function sendMail_(opts) {
-  const raw = buildMimeMessage_(opts, Utilities.base64Encode, Utilities.getUuid);
+  const raw = buildMimeMessage_(opts, base64Utf8_, Utilities.getUuid);
   if (!mimeHasBothParts_(raw)) throw new Error('Refusing to send: MIME message is missing a multipart/alternative part (hard rule 5)');
   if (opts.attachment && !mimeHasAttachment_(raw, opts.attachment.name)) throw new Error('Refusing to send: the attached file did not make it into the message');
   const rawUrlSafe =Utilities.base64EncodeWebSafe(Utilities.newBlob(raw).getBytes()).replace(/=+$/, '');

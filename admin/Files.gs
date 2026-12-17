@@ -15,7 +15,7 @@ function xlsxBase64ToCsv_(base64) {
   try { blobs = Utilities.unzip(Utilities.newBlob(bytes, 'application/zip', 'upload.xlsx')); }
   catch (e) { throw new Error('That does not look like a real Excel (.xlsx) file. Older .xls files must be saved as .xlsx or CSV first.'); }
   const parts = {};
-  blobs.forEach(function (b) { const n = b.getName(); if (/\.(xml|rels)$/.test(n)) parts[n] = b.getDataAsString(); });
+  blobs.forEach(function (b) { const n = b.getName(); if (/\.(xml|rels)$/.test(n)) parts[n] = b.getDataAsString('UTF-8'); });
   const rows = xlsxFilesToRows_(parts);
   if (rows.length < 2) throw new Error('That sheet has no rows below the headings.');
   return rowsToCsv_(rows);

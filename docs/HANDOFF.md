@@ -3,7 +3,16 @@
 Rewritten 2026-12-17. Read this cold: it assumes nothing carried over from the conversations that produced it. The August 2026 version of
 this file described the first build and one IT blocker; that is long resolved, so it was replaced.
 
-## Update, 2026-12-17 later that night — read this first (version 0.24.0, **deployed**)
+## Update, 2026-12-17 ~19:15 IST — read this first (version 0.25.1, **deployed**)
+**Live now is 0.25.1**, deployed from branch `skip-reasons-and-utf8` (commit `ec735ee`, PR #15 still open: merge it so `master`
+matches live) to gateway @46, agent @53, console @59 with `scripts/deploy-all.sh`. Ships: every subject and text/HTML part sent as
+UTF-8 (symbols no longer arrive as "?"), the tracked-link hop moves the whole tab (`trackedLinkPage_`, `gateway/Tracking.gs`),
+and skip reasons (replied / opted out / bounced) on lists and the Checks step. `node test/qa.mjs` → **210 passed**.
+**NOT yet confirmed:** senders showing 0.25.1 on Health; a real email to our own inbox showing symbols intact and a PDF attached.
+Decision: Akash's campaigns leave "Count link clicks" **off** (links go straight to the site, no hop).
+The 0.24.1 and 0.25.0 sections were never written here; see `CHANGELOG.md` for those.
+
+## Update, 2026-12-17 later that night (version 0.24.0, deployed)
 **Live now is 0.24.0** (PR #10 merged as `b4b7fcd`; deployed gateway @42, agent @49, console @56 with `scripts/deploy-all.sh`).
 After this deploy, NOT yet confirmed: the console opened once (adds the `Campaigns.preflight_overrides` column), senders showing 0.24.0
 on Health, and the new button clicked through in the live console.

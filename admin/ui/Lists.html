@@ -59,7 +59,7 @@
       $('lsDetail').innerHTML = '<div class="empty">Reading ' + esc(l.name) + '…</div>';
       api('listSummary', id).then(function (s) {
         let h = line(s.sendable > 0 ? 'ok' : 'block', '<strong>' + ui.num(s.sendable) + ' of ' + ui.num(s.total) + '</strong> can be emailed');
-        if (s.suppressed) h += line('ok', ui.plural(s.suppressed, 'person') + ' asked not to be emailed — left out');
+        (s.skippedLines || []).forEach(function (t) { h += line('ok', esc(t) + ' — left out'); });
         if (s.risky) h += line('ok', s.risky + ' addresses look risky (invalid or throwaway) — left out');
         if (s.previouslyEmailed) h += line('warn', s.previouslyEmailed + ' were emailed by an earlier campaign');
         let action = '';

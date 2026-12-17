@@ -114,15 +114,29 @@ function handleTrackedLink_(e) {
   if (!link.allowed) {
     return HtmlService.createHtmlOutput('<p>That link is not valid.</p>');
   }
-  // Apps Script cannot emit a 302, so this is a client-side hop. Kept
-  // deliberately minimal and with a visible fallback link, so a client that
-  // blocks the redirect still gets the person where they were going.
-  const escaped = String(e.parameter.u).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-  return HtmlService.createHtmlOutput(
-    '<!doctype html><meta http-equiv="refresh" content="0;url=' + escaped + '">'
-    + '<p style="font-family:sans-serif">Taking you there… '
-    + '<a href="' + escaped + '">continue</a></p>'
-  ).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  return HtmlService.createHtmlOutput(trackedLinkPage_(String(e.parameter.u)))
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/**
+ * The hop page. Apps Script cannot emit a 302, and it never serves a page on its own: it runs it inside a frame on
+ * script.google.com. A <meta refresh> (what this used to be) moves only that frame, and any site that refuses to be
+ * framed (moveinsync.com sends X-Frame-Options SAMEORIGIN and frame-ancestors 'self') then shows "refused to connect".
+ * So the page moves the whole tab (window.top), and every link on it opens in the whole tab, with a plain button as the
+ * way through if a browser stops the automatic move. Nothing here may navigate the frame itself.
+ */
+function trackedLinkPage_(target) {
+  const attr = target.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const host = hostOfUrl_(target).replace(/[^a-z0-9.\-]/g, '');
+  const js = JSON.stringify(target).replace(/</g, '\\u003c').replace(/[\u2028\u2029]/g, function (c) { return c === '\u2028' ? '\\u2028' : '\\u2029'; });
+  return '<!doctype html><html><head><meta charset="utf-8"><base target="_top">'
+    + '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Opening ' + host + '</title></head>'
+    + '<body style="margin:0;padding:56px 16px;text-align:center;font-family:Arial,Helvetica,sans-serif;color:#1f2937">'
+    + '<p style="font-size:15px;margin:0 0 18px">Opening ' + host + '…</p>'
+    + '<a href="' + attr + '" target="_top" style="display:inline-block;padding:12px 22px;border-radius:6px;'
+    + 'background:#12355b;color:#ffffff;text-decoration:none;font-size:15px">Continue to ' + host + '</a>'
+    + '<script>try { window.top.location.replace(' + js + '); } catch (e) {}</script>'
+    + '</body></html>';
 }
 
 // A backslash is read as a slash by browsers, and a space or line break can hide a second address, so none of them may appear.
