@@ -14,6 +14,13 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
+### Added
+- **An admin can send past two content rules, one campaign at a time.** On the Checks step, "The message has no opt-out
+  line" and "Too many links for a first email" now carry a **Send anyway (admin)** button. It asks once, says what is being
+  given up, and the line then moves to "Worth knowing" marked "allowed by an admin for this campaign", with an undo. Both
+  rules still block everyone by default; a member never sees the button and cannot use it. No other rule can be waived.
+  Who waived what is recorded with the campaign.
+
 ## [0.23.0] — 2026-12-17 (deployed: gateway @41, agent @48, console @55)
 
 ### Added

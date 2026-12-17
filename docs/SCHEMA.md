@@ -49,6 +49,7 @@ Column order below is authoritative — `Store.gs` bootstraps headers from it an
 | `track_opens` / `track_clicks` | bool | Per-campaign tracking choices, set on the Compose step. Blank (campaigns created before these existed) means the defaults in `shared/Config.gs`: opens on, clicks off. Appended last, so older rows read blank. |
 | `request_ref` | string | The campaign-request form response this was started from (`<submitted-at>|<requester email>`), or blank. Lets the request list show which requests already have a campaign. Appended last. |
 | `skip_checks` | `'1'` or blank | The admin who pressed Send chose to skip the test email and the first-five check: on approval everyone is scheduled at once. Always blank for a member's campaign. Added in 0.22.0 |
+| `preflight_overrides` | comma-separated check names, or blank | Content rules an admin waived for this one campaign: `unsubscribe_present` (no opt-out line) and/or `link_limit` (more than one link). No other rule can be waived. Always blank for a member's campaign. The waiver is logged in Events (`config_change`, action `preflight_override`). |
 | `attachment_name` | file name or blank | The one file sent with every email of this campaign. The file itself is in the `Attachments` tab. |
 | `attachment_bytes` | number or blank | Its size in bytes; also used to check that every piece came back. |
 | `auto_mode`, `auto_started_by`, `auto_started_at`, `auto_note` | | The automatic flow (`docs/AUTO_FLOW.md`): flag, who pressed Send, when, and the one-line status shown on the Send tab. |

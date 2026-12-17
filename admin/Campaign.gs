@@ -61,6 +61,9 @@ function createCampaign_(input, admin) {
     throw new Error('name, subject, and bodySource are required');
   }
   const id = newCampaignId_();
+  // Waiving a content rule is an admin's call. Checked here as well as where members' input is reset, so no
+  // route into this function can carry a member's waiver through.
+  const overrides = roleOf_(admin) === 'admin' ? cleanPreflightOverrides_(input.preflightOverrides) : [];
   const campaign = {
     id: id,
     name: input.name,
@@ -76,6 +79,7 @@ function createCampaign_(input, admin) {
     track_clicks: trackingFlag_(input.trackClicks, TRACK_CLICKS),
     request_ref: String(input.requestRef || ''),
     skip_checks: input.skipChecks ? '1' : '',
+    preflight_overrides: overrides.join(','),
     created_by: admin,
     created_at: new Date(),
     exec_approved_by: '',
@@ -86,6 +90,7 @@ function createCampaign_(input, admin) {
   };
   appendRow_('Campaigns', campaign);
   logEvent_(admin, 'config_change', { campaignId: id, detail: { action: 'create' } });
+  if (overrides.length) logEvent_(admin, 'config_change', { campaignId: id, detail: { action: 'preflight_override', checks: overrides } });
   return id;
 }
 

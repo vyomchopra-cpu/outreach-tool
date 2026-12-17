@@ -19,6 +19,8 @@ const SCHEMA = {
     'approval_policy', 'followup_of', 'followup_segment', 'reply_check_by', 'reply_check_at', 'reply_check_note',
     // '1' = the person who pressed Send chose to skip the test email and the first-five check
     'skip_checks',
+    // content rules an admin waived for this campaign: comma-separated check names (see preflightOverridable_)
+    'preflight_overrides',
     // one optional file sent with every email of the campaign; the file itself is in the Attachments tab
     'attachment_name', 'attachment_bytes'],
   Recipients: ['id', 'campaign_id', 'email', 'first_name', 'last_name', 'company', 'title',

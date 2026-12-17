@@ -41,7 +41,7 @@
     // ── the draft ──
     function fresh() {
       return { step: 0, name: '', requestRef: '', requests: null, lists: null, senders: null, listId: '', summary: null, pool: [], estimate: null,
-        subject: '', preheader: '', body: '', htmlMode: false, tz: 'sender', interval: '', trackOpens: true, trackClicks: false, skipChecks: false, attachment: null,
+        subject: '', preheader: '', body: '', htmlMode: false, tz: 'sender', interval: '', trackOpens: true, trackClicks: false, skipChecks: false, attachment: null, overrides: [],
         review: null, sent: null, busy: false, preferred: '', links: null };
     }
     let S = fresh();
@@ -52,7 +52,7 @@
     function input(forReview) {
       return { name: S.name, subject: S.subject, preheader: S.preheader, bodySource: S.body, bodyMode: S.htmlMode ? 'html' : 'simple',
         senderPool: S.pool, listId: S.listId, tzMode: S.tz, intervalMinutes: S.interval ? Number(S.interval) : undefined,
-        trackOpens: S.trackOpens, trackClicks: S.trackClicks, skipChecks: S.skipChecks, requestRef: S.requestRef,
+        trackOpens: S.trackOpens, trackClicks: S.trackClicks, skipChecks: S.skipChecks, requestRef: S.requestRef, preflightOverrides: S.overrides,
         attachment: !S.attachment ? null : forReview ? { name: S.attachment.name, sizeBytes: S.attachment.sizeBytes }
           : { name: S.attachment.name, base64: S.attachment.base64 } };
     }
@@ -407,7 +407,9 @@
         const friendly = function (t) { return t.replace(/\d{4}-\d{2}-\d{2}/g, function (d) { return ui.day(d) || d; }); };
         const group = function (level, title) {
           const items = r.checks.filter(function (c) { return c.level === level; }); if (!items.length) return '';
-          const body = items.map(function (c) { return '<div class="checkline ' + level + '"><span class="ico">' + (level === 'ok' ? '✓' : level === 'warn' ? '!' : '×') + '</span><span>' + esc(friendly(c.text)) + '</span></div>'; }).join('');
+          const body = items.map(function (c) { return '<div class="checkline ' + level + '"><span class="ico">' + (level === 'ok' ? '✓' : level === 'warn' ? '!' : '×') + '</span><span>' + esc(friendly(c.text))
+            + (c.canOverride ? ' <button class="linkish" data-allow="' + esc(c.id) + '">Send anyway (admin)</button>' : '')
+            + (c.overridden ? ' <button class="linkish" data-disallow="' + esc(c.id) + '">undo</button>' : '') + '</span></div>'; }).join('');
           const box = '<div class="surface" style="background:var(--panel);border:1px solid var(--line);margin-top:6px">' + body + '</div>';
           // the passing checks are the long list nobody needs to read — one line until asked
           return level === 'ok' ? '<details style="margin-top:18px"><summary class="linkish" style="list-style:none">' + items.length + ' checks passed — show them</summary>' + box + '</details>'
@@ -416,7 +418,27 @@
         $('ncBody').innerHTML = (r.ok ? '<div class="surface mint"><strong>Looks good to send.</strong> These are the rules every campaign follows — they protect the senders\' accounts.</div>'
           : '<div class="surface peach"><strong>Not yet.</strong> Fix the red items, then come back to this step.</div>')
           + group('block', 'Fix before sending') + group('warn', 'Worth knowing') + group('ok', '');
-        if (!r.ok) msg('Use Back to fix the red items.', 'bad');
+        if (!r.ok) msg('Use Back to fix the red items.', 'bad'); else msg('');
+        // Admins only (the server decides which lines get the button, and ignores a waiver from anyone else).
+        const waiveWarning = {
+          unsubscribe_present: 'Send this campaign with NO opt-out line?\n\nPeople who get it will have no way to ask us to stop. Only do this for internal mail or people who already expect to hear from us. Your name is recorded against this.',
+          link_limit: 'Send this campaign with more than one link?\n\nExtra links in a first email make spam filters more likely to catch it. Your name is recorded against this.',
+        };
+        $('ncBody').querySelectorAll('[data-allow]').forEach(function (b) {
+          b.onclick = function () {
+            const id = b.getAttribute('data-allow');
+            if (!confirm(waiveWarning[id] || 'Send anyway?')) return;
+            if (S.overrides.indexOf(id) === -1) S.overrides.push(id);
+            stepChecks();
+          };
+        });
+        $('ncBody').querySelectorAll('[data-disallow]').forEach(function (b) {
+          b.onclick = function () {
+            const id = b.getAttribute('data-disallow');
+            S.overrides = S.overrides.filter(function (x) { return x !== id; });
+            stepChecks();
+          };
+        });
       }).catch(function (e) { $('ncNext').disabled = false; $('ncBody').innerHTML = '<div class="msg bad">' + esc(e.message) + '</div>'; });
     }
 
