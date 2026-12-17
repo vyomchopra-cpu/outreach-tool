@@ -4054,6 +4054,91 @@ check('attachment: the Send screen offers a file, sends it once, and tells the C
   if (!readFileSync('admin/ui/Campaigns.html', 'utf8').includes('a.attachment.name')) throw new Error('the campaign page does not show the attached file');
 });
 
+// Sheet rows are read and written by column POSITION (readRows_, appendRow_, updateRowAt_), so a
+// column inserted in the middle of a table makes every row written before that release read from
+// the wrong columns. 0.24.0 did exactly that to Campaigns and a live send failed. New columns and
+// new tabs go at the END; test/schema-columns.json is the order the live Sheet already has.
+function schemaOrderProblems_(live, schema) {
+  const out = [];
+  Object.keys(live).forEach((tab) => {
+    const now = schema[tab];
+    if (!now) { out.push(tab + ': the tab was removed or renamed'); return; }
+    const at = live[tab].findIndex((col, i) => now[i] !== col);
+    if (at !== -1) {
+      out.push(tab + ': column ' + (at + 1) + ' is "' + now[at] + '" but the live Sheet has "' + live[tab][at] + '" there. ' +
+        'Rows already in the Sheet would be read from the wrong columns. Put new columns at the END of the table');
+    } else if (now.length > live[tab].length) {
+      out.push(tab + ': new column(s) ' + now.slice(live[tab].length).join(', ') + ' are at the end, which is right. ' +
+        'Add them to the end of ' + tab + ' in test/schema-columns.json');
+    }
+  });
+  Object.keys(schema).filter((tab) => !live[tab]).forEach((tab) => out.push(tab + ': new tab. Add it to test/schema-columns.json'));
+  return out;
+}
+
+check('schema: a release only adds columns at the end of a table, never in the middle', () => {
+  const live = JSON.parse(readFileSync('test/schema-columns.json', 'utf8'));
+  const schema = JSON.parse(createFakeApps({}).eval('JSON.stringify(SCHEMA)'));
+  const problems = schemaOrderProblems_(live, schema);
+  if (problems.length) throw new Error(problems.join(' | '));
+
+  // The check itself: what 0.24.0 did (a column before attachment_name) must be caught, and so must
+  // a removed column and a swap; a column added at the end must only ask for the snapshot update.
+  const copy = () => JSON.parse(JSON.stringify(live));
+  const cases = {
+    'a column inserted in the middle': (s) => s.Campaigns.splice(s.Campaigns.indexOf('attachment_name'), 0, 'new_thing'),
+    'a removed column': (s) => s.Campaigns.splice(3, 1),
+    'two columns swapped': (s) => { const c = s.Queue; const t = c[1]; c[1] = c[2]; c[2] = t; },
+    'a removed tab': (s) => { delete s.Attachments; },
+  };
+  Object.keys(cases).forEach((name) => {
+    const s = copy(); cases[name](s);
+    const found = schemaOrderProblems_(live, s);
+    if (!found.length || /which is right/.test(found[0])) throw new Error(name + ' was not caught');
+  });
+  const appended = copy(); appended.Campaigns.push('new_thing');
+  const msg = schemaOrderProblems_(live, appended);
+  if (msg.length !== 1 || !/which is right/.test(msg[0])) throw new Error('a column added at the end was treated as a mistake');
+});
+
+check('sending hours: a campaign carries its own, only an admin sets them, and the sender app obeys them', () => {
+  const app = createFakeApps({});
+  const win = (text) => JSON.stringify(app.call('campaignSendWindow_', { send_window: text }));
+  if (win('10:00-21:00') !== '{"startHour":10,"endHour":21}') throw new Error('10:00-21:00 read as ' + win('10:00-21:00'));
+  ['', 'whenever', '17:00-9:00', '9:00-25:00', '9:30-17:00'].forEach((bad) => {
+    if (win(bad) !== '{"startHour":9,"endHour":17}') throw new Error('"' + bad + '" did not fall back to the standard hours: ' + win(bad));
+  });
+  if (app.call('normalizeSendWindow_', { startHour: 8, endHour: 22 }) !== '8:00-22:00') throw new Error('8 to 22 was not kept');
+  if (app.call('normalizeSendWindow_', '') !== '9:00-17:00') throw new Error('nothing chosen is not the standard hours');
+  [{ startHour: 17, endHour: 9 }, { startHour: 9, endHour: 9 }, { startHour: -1, endHour: 5 }, { startHour: 9.5, endHour: 17 }].forEach((bad) => {
+    let threw = false; try { app.call('normalizeSendWindow_', bad); } catch (e) { threw = /Sending hours/.test(e.message); }
+    if (!threw) throw new Error('accepted ' + JSON.stringify(bad));
+  });
+  // who may set them, and where they are used
+  const camp = readFileSync('admin/Campaign.gs', 'utf8');
+  if (!camp.includes("normalizeSendWindow_(roleOf_(admin) === 'admin' ? input.sendWindow : '')")) throw new Error('a member can set sending hours');
+  if (!/sendWindow: ''/.test(readFileSync('admin/AutoCampaign.gs', 'utf8'))) throw new Error("a member's hours are not reset before the campaign is made");
+  if (!readFileSync('agent/Sender.gs', 'utf8').includes('campaignSendWindow_(job.campaign)')) throw new Error("the sender app still checks 9-5, not the campaign's hours");
+  const sched = readFileSync('admin/Schedule.gs', 'utf8');
+  if (/SEND_WINDOW/.test(sched) || !sched.includes('campaignSendWindow_(campaign)')) throw new Error("scheduling ignores the campaign's hours");
+  const ui = readFileSync('admin/ui/NewCampaign.html', 'utf8');
+  if (!ui.includes('id="ncWinFrom"') || !ui.includes('id="ncWinTo"') || !ui.includes('sendWindow: customHours()')) throw new Error('the campaign form has no sending hours');
+});
+
+check('pace: "minutes between emails" is really the gap, one email at a time, and blank keeps the 4-minute floor', () => {
+  const gw = createFakeApps({ project: 'gateway' });
+  const now = new Date();
+  const ago = (sec) => now.getTime() - sec * 1000;
+  const h = (last, cap, interval) => gw.call('pacedHandout_', last, now, cap, interval);
+  if (h(ago(60), 20, 2) !== 0) throw new Error('a 2-minute campaign was handed an email 1 minute after the last');
+  if (h(ago(100), 20, 2) !== 1 || h(ago(125), 20, 2) !== 1) throw new Error('a 2-minute campaign was not handed an email after 2 minutes');
+  if (h(0, 200, 2) !== 1 || h(ago(600), 200, 1) !== 1) throw new Error('a campaign with its own pace was handed more than one email at once');
+  if (h(ago(200), 20, 10) !== 0 || h(ago(575), 20, 10) !== 1) throw new Error('a 10-minute campaign is not paced at 10 minutes');
+  // nothing typed: unchanged
+  if (h(ago(120), 20, '') !== 0 || h(ago(120), 20) !== 0 || h(ago(241), 20, '') !== 1) throw new Error('the 4-minute floor changed for campaigns with no interval');
+  if (!readFileSync('gateway/AgentApi.gs', 'utf8').includes('nextCampaign ? nextCampaign.interval_minutes')) throw new Error("the check-in does not use the campaign's interval");
+});
+
 await Promise.all(pendingChecks);
 console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);
 process.exit(fail > 0 ? 1 : 0);

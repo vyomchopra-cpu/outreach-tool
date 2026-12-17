@@ -14,6 +14,20 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
+## [0.25.0] — 2026-12-17
+
+### Added
+- **Sending hours per campaign (admins).** Under Advanced on the Message step, "Send from" and "Until" set the hours a
+  campaign may send in, on working days, by the sender's or the recipient's clock. Left alone, it is 09:00–17:00 as
+  before. The Send step shows the hours chosen.
+- **"Minutes between emails" now does what it says.** Type 2 and each sender sends one email every 2 minutes (1 is the
+  least). Before, any number under 4 was quietly held to 4. Left blank, emails are spread over the hours and never less
+  than 4 minutes apart. Either way one email goes at a time, never a batch, and the sender's daily limit still applies.
+
+### Fixed
+- **A release can no longer shift the columns of rows already in the Sheet.** 0.24.0 added a column in the middle of the
+  campaign table, and a live send failed with "The attachment is incomplete". A test now allows new columns only at the end.
+
 ## [0.24.1] — 2026-12-17 (deployed: gateway @43, agent @50, console @57)
 
 ### Fixed

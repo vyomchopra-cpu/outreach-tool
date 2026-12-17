@@ -35,7 +35,8 @@ function planForSender_(campaign, senderEmail, recipients, queuedForCampaign) {
       + (state.exists ? '' : ' — see docs/BUILD_ORDER.md Stage 4'));
   }
   const alreadyQueued = queuedForCampaign.filter(function (q) { return q.sender_email === senderEmail; }).length;
-  const windowMinutes = (SEND_WINDOW.endHour - SEND_WINDOW.startHour) * 60;
+  const win = campaignSendWindow_(campaign); // this campaign's own sending hours
+  const windowMinutes = (win.endHour - win.startHour) * 60;
   const interval = campaign.interval_minutes ? Number(campaign.interval_minutes) : null;
   const capLookup = makeCapLookup_(senderRow, interval, windowMinutes);
   /**
@@ -46,7 +47,7 @@ function planForSender_(campaign, senderEmail, recipients, queuedForCampaign) {
   const anchorFor_ = function (dayOffset, timeZone) {
     if (!interval || dayOffset > 0) return 0;
     const nowLocal = localMinutes_(new Date(), timeZone, formatInZoneViaUtilities_);
-    return Math.max(0, nowLocal - SEND_WINDOW.startHour * 60);
+    return Math.max(0, nowLocal - win.startHour * 60);
   };
   /**
    * Is today's window (nearly) over in this time zone? Then the plan starts on the next business day, and EVERY day
@@ -58,7 +59,7 @@ function planForSender_(campaign, senderEmail, recipients, queuedForCampaign) {
     if (interval) return 0;
     if (!(timeZone in startShift)) {
       const today = businessDayOffset_(new Date(), 0);
-      const dayEnd = dueAtUtcForSlot_(today, SEND_WINDOW.startHour, windowMinutes, timeZone, formatInZoneViaUtilities_).getTime();
+      const dayEnd = dueAtUtcForSlot_(today, win.startHour, windowMinutes, timeZone, formatInZoneViaUtilities_).getTime();
       startShift[timeZone] = Date.now() + 3 * 60000 >= dayEnd - 15 * 60000 ? 1 : 0; // the same test as dueAtNotInPast_
     }
     return startShift[timeZone];
@@ -78,8 +79,8 @@ function planForSender_(campaign, senderEmail, recipients, queuedForCampaign) {
       : jitteredSlotMinutes_(slot.slotIndex, windowMinutes, slot.capThatDay, 0.4);
     // A fixed interval already anchors on "now" above; the spread-out default must not schedule into the past either.
     const dueAt = interval
-      ? dueAtUtcForSlot_(sendDate, SEND_WINDOW.startHour, minuteOffset, timeZone, formatInZoneViaUtilities_)
-      : dueAtNotInPast_(sendDate, minuteOffset, windowMinutes, timeZone, new Date());
+      ? dueAtUtcForSlot_(sendDate, win.startHour, minuteOffset, timeZone, formatInZoneViaUtilities_)
+      : dueAtNotInPast_(sendDate, minuteOffset, windowMinutes, timeZone, new Date(), win.startHour);
     queueRows.push({
       id: recipient.id + '-q',
       campaign_id: campaign.id,

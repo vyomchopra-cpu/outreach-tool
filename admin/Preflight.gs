@@ -86,7 +86,8 @@ function runPreflight_(campaign, people) {
 
   if (campaign.interval_minutes) {
     const interval = Number(campaign.interval_minutes);
-    const windowMinutes = (SEND_WINDOW.endHour - SEND_WINDOW.startHour) * 60;
+    const win = campaignSendWindow_(campaign);
+    const windowMinutes = (win.endHour - win.startHour) * 60;
     const perDay = slotsPerWindow_(interval, windowMinutes);
     // Not an error — the scheduler already rolls the overflow to the next
     // business day — but an admin asking for 60-minute spacing should be told

@@ -475,8 +475,17 @@ function lastProspectSentAt_(senderRow) {
   return last;
 }
 
-/** How many prospect emails one check-in may be handed: none inside the minimum gap, otherwise the per-check-in limit. */
-function pacedHandout_(lastSentMs, now, capToday) {
+/**
+ * How many prospect emails one check-in may be handed: none inside the minimum gap, otherwise the per-check-in limit.
+ * A campaign with its own "minutes between emails" is paced by that number instead: one email, once that long has
+ * passed since this sender's last one. Check-ins do not land on the exact second, so it is allowed 30 seconds early;
+ * without that a 2-minute setting would in practice send every 3.
+ */
+function pacedHandout_(lastSentMs, now, capToday, intervalMinutes) {
+  const interval = Math.floor(Number(intervalMinutes)) || 0;
+  if (interval >= 1) {
+    return lastSentMs && (now.getTime() - lastSentMs) < interval * 60000 - 30000 ? 0 : 1;
+  }
   if (lastSentMs && (now.getTime() - lastSentMs) < GOVERNANCE.minSendGapMinutes * 60000) return 0;
   // One per check-in covers the normal limits (up to 20 a day) many times over. A sender an admin has raised
   // (up to 200 a day) is handed 2 or 3, which the sender's app then sends with a pause between them.
@@ -504,10 +513,14 @@ function pollDueJobs(email, secret) {
   // slots were already in the past, every overdue email used to be handed over in a single poll and left seconds
   // apart (the first live test sent six in 19 seconds). So one check-in is handed only a few prospect emails, and
   // none at all if this sender's last one went out too recently. The rest stay pending for the next check-ins.
-  const prospectLimit = Math.min(allowance, pacedHandout_(lastProspectSentAt_(sender), now, capToday));
   const due = readRows_('Queue', function (q) {
     return q.sender_email === email && q.status === 'pending' && new Date(q.due_at_utc) <= now;
   }).sort(function (a, b) { return new Date(a.due_at_utc) - new Date(b.due_at_utc); });
+  // The pace is the next waiting email's campaign's own, when that campaign has one.
+  const nextProspect = due.filter(function (q) { return !isSyntheticRecipientId_(q.recipient_id); })[0];
+  const nextCampaign = nextProspect ? findRow_('Campaigns', nextProspect.campaign_id) : null;
+  const prospectLimit = Math.min(allowance,
+    pacedHandout_(lastProspectSentAt_(sender), now, capToday, nextCampaign ? nextCampaign.interval_minutes : ''));
 
   // Neither seeds nor test sends are prospect touches: both bypass the daily
   // allowance and, on the agent side, the send window — a render check or a
