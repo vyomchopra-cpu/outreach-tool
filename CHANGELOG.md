@@ -14,6 +14,18 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
+### Fixed
+- **Symbols no longer arrive as "?".** Any character outside plain English letters (· × • – ’, the non-breaking
+  space) in a subject or an email reached the recipient as "?" when the sender's app sends through Gmail directly:
+  "MoveInSync?s", "REUTERS ? 7 DEC", "4?", "?" bullets. Characters written as HTML codes (`&#8217;`) were unaffected,
+  which is why some apostrophes survived. Every subject, HTML and plain-text part is now sent as UTF-8.
+- **An email pulled from a Drive link is read as UTF-8**, so its symbols cannot break on the way in either.
+- **A list now says why each person is left out.** Someone who replied to an earlier campaign is still kept out of
+  later ones (only the reply's headers are seen, so "stop" and "interested" look the same). They used to be counted as
+  "asked not to be emailed". The list, the Checks step and "Use this list" now say "replied to an earlier campaign",
+  "asked not to be emailed" or "bounced before", each with its own count. An admin can still let a replier back in by
+  deleting their row on the Suppression tab. Starting a campaign now also says who was left out and why.
+
 ## [0.25.0] — 2026-12-17
 
 ### Added

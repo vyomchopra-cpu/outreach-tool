@@ -139,7 +139,8 @@ function readDriveLink_(link) {
     if (bytes.length > DRIVE_MAX_BYTES) throw new Error(DRIVE_WHY.size);
     return { name: d.name, kind: d.kind, content: Utilities.base64Encode(bytes), bytes: bytes.length, fileId: link.parsed.id };
   }
-  const text = res.getContentText();
+  // UTF-8 named: an .html file served with no charset would otherwise be read in the wrong one, and · – ’ arrive broken.
+  const text = res.getContentText('UTF-8');
   if (text.length > DRIVE_MAX_BYTES) throw new Error(DRIVE_WHY.size);
   return { name: d.name, kind: d.kind, content: text, bytes: text.length, fileId: link.parsed.id };
 }

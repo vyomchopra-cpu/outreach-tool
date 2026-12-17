@@ -108,6 +108,30 @@ function createListCore_(admin, name, csvText, sourceFile) {
   return result;
 }
 
+/**
+ * The three kinds of Suppression row a person sees, by the row's reason. A reply is held back too (the agent reads headers
+ * only, so it cannot tell "stop" from "interested"), but it is not an opt-out and must not be called one.
+ */
+function suppressionGroup_(reason) {
+  if (reason === 'replied') return 'replied';
+  if (reason === 'bounce') return 'bounced';
+  return 'optedOut';
+}
+
+function emptySkipped_() {
+  return { optedOut: 0, replied: 0, bounced: 0 };
+}
+
+/** Plain lines for the screens, one per kind that has anyone in it, e.g. "2 people replied to an earlier campaign". */
+function skippedLines_(skipped) {
+  const out = [];
+  const count = function (n, one, many) { return n + ' ' + (n === 1 ? one : many); };
+  if (skipped.optedOut) out.push(count(skipped.optedOut, 'person', 'people') + ' asked not to be emailed');
+  if (skipped.replied) out.push(count(skipped.replied, 'person', 'people') + ' replied to an earlier campaign (an admin can clear them on the Suppression tab)');
+  if (skipped.bounced) out.push(count(skipped.bounced, 'address', 'addresses') + ' bounced before');
+  return out;
+}
+
 /** Verified-bad addresses: they would bounce, so they are left out rather than sent to. */
 function riskyBuckets_() {
   return ['invalid', 'disposable', 'spamtrap'];
@@ -132,16 +156,17 @@ function listSummary_(listId) {
   readRows_('Recipients', function (r) { return r.status === 'sent' || r.status === 'replied' || r.status === 'bounced'; })
     .forEach(function (r) { contacted[String(r.email).toLowerCase()] = true; });
   const out = { id: list.id, name: list.name, total: members.length, risky: 0, unverified: 0, safe: 0, suppressed: 0, previouslyEmailed: 0,
-    verificationOn: reoonConfigured_() };
+    skipped: emptySkipped_(), verificationOn: reoonConfigured_() };
   members.forEach(function (m) {
     const email = String(m.email).toLowerCase();
-    if (suppressed[email]) out.suppressed++;
+    if (suppressed[email]) { out.suppressed++; out.skipped[suppressionGroup_(suppressed[email])]++; }
     if (contacted[email]) out.previouslyEmailed++;
     if (!m.verify_status) out.unverified++;
     else if (riskyBuckets_().indexOf(m.verify_status) !== -1) out.risky++;
     else if (m.verify_status === 'safe' || m.verify_status === 'valid') out.safe++;
   });
   out.sendable = out.total - out.suppressed - out.risky;
+  out.skippedLines = skippedLines_(out.skipped);
   return out;
 }
 
@@ -242,7 +267,7 @@ function attachListToCampaign_(listId, campaignId, actor) {
   const pool = String(campaign.sender_pool || '').split(',').filter(Boolean);
   if (pool.length === 0) throw new Error('Choose at least one sender before adding a list');
 
-  const result = { added: 0, alreadyOnCampaign: 0, suppressed: 0, risky: 0, missingTimezone: 0, previouslyEmailed: 0 };
+  const result = { added: 0, alreadyOnCampaign: 0, suppressed: 0, skipped: emptySkipped_(), risky: 0, missingTimezone: 0, previouslyEmailed: 0 };
   withLock_(function () {
     const members = readRows_('ListMembers', function (m) { return m.list_id === listId; });
     const onCampaign = {};
@@ -257,7 +282,7 @@ function attachListToCampaign_(listId, campaignId, actor) {
     members.forEach(function (m) {
       const email = String(m.email).toLowerCase();
       if (onCampaign[email]) { result.alreadyOnCampaign++; return; }
-      if (suppressed[email]) { result.suppressed++; return; }
+      if (suppressed[email]) { result.suppressed++; result.skipped[suppressionGroup_(suppressed[email])]++; return; }
       if (riskyBuckets_().indexOf(m.verify_status) !== -1) { result.risky++; return; }
       if (campaign.tz_mode === 'recipient' && !m.recipient_tz) { result.missingTimezone++; return; }
       if (contactedBefore[email]) result.previouslyEmailed++;
@@ -275,6 +300,7 @@ function attachListToCampaign_(listId, campaignId, actor) {
     appendRows_('Recipients', toAdd);
     result.added = toAdd.length;
   });
+  result.skippedLines = skippedLines_(result.skipped);
   logEvent_(actor, 'admin_action', { campaignId: campaignId, detail: { action: 'attach_list', listId: listId, result: result } });
   return result;
 }

@@ -779,7 +779,7 @@
       hideBar();
       setMsg('useListStatus', r.added + ' people added'
         + (r.alreadyOnCampaign ? ' · ' + r.alreadyOnCampaign + ' already on it' : '')
-        + (r.suppressed ? ' · ' + r.suppressed + ' skipped (opted out)' : '')
+        + (r.skippedLines || []).map(function (t) { return ' · ' + t + ' — skipped'; }).join('')
         + (r.missingTimezone ? ' · ' + r.missingTimezone + ' skipped (no time zone)' : '')
         + (r.previouslyEmailed ? ' · note: ' + r.previouslyEmailed + ' were emailed by an earlier campaign' : '') + '.',
         r.previouslyEmailed || r.missingTimezone ? 'warn' : 'good');

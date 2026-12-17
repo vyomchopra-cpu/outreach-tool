@@ -105,7 +105,11 @@ export function createFakeApps(options = {}) {
         const bytes = typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(Array.from(data, (b) => (b < 0 ? b + 256 : b)));
         return { getBytes: () => bytes, getName: () => name || '', getDataAsString: () => bytes.toString('utf8') };
       },
-      base64Encode: (bytes) => Buffer.from(Array.from(bytes, (b) => (b < 0 ? b + 256 : b))).toString('base64'),
+      // Like Apps Script: a string with no charset is NOT encoded as UTF-8 — anything outside ASCII becomes "?".
+      base64Encode: (data, charset) => (typeof data === 'string'
+        ? Buffer.from(charset === 'UTF_8' ? data : data.replace(/[^\x00-\x7f]/g, '?'), 'utf8').toString('base64')
+        : Buffer.from(Array.from(data, (b) => (b < 0 ? b + 256 : b))).toString('base64')),
+      Charset: { UTF_8: 'UTF_8', US_ASCII: 'US_ASCII' },
       base64Decode: (b64) => Array.from(Buffer.from(b64, 'base64'), (b) => (b > 127 ? b - 256 : b)),
       unzip: (blob) => unzipEntries(Buffer.from(blob.getBytes())).map((e) => ({
         getName: () => e.name, getDataAsString: () => e.data.toString('utf8'), getBytes: () => e.data,

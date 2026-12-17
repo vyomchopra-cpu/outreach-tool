@@ -187,8 +187,8 @@ function startAutoCampaign(input) {
   if (input.attachment) saveAttachment_(campaignId, input.attachment, actor);
   const attached = attachListToCampaign_(input.listId, campaignId, actor);
   if (attached.added === 0) {
-    throw new Error('Nobody could be added from that list (' + attached.suppressed + ' opted out, ' + attached.alreadyOnCampaign
-      + ' already on it, ' + attached.missingTimezone + ' without a time zone). Draft ' + campaignId + ' was left empty.');
+    throw new Error('Nobody could be added from that list (' + attached.skippedLines.concat([attached.alreadyOnCampaign + ' already on it',
+      attached.missingTimezone + ' without a time zone']).join(', ') + '). Draft ' + campaignId + ' was left empty.');
   }
   // A member's campaign never rides a sender's standing "blanket" approval: each sender must read and approve it.
   const patch = { list_id: input.listId, approval_policy: role === 'member' ? 'each' : '' };
@@ -215,7 +215,8 @@ function startAutoCampaign(input) {
   logEvent_(actor, 'admin_action', { campaignId: campaignId, detail: { action: 'start_auto', senders: pool, added: attached.added } });
   return { started: true, campaignId: campaignId, added: attached.added, approvals: approvals,
     advancerInstalled: advancerInstalled, estimate: estimateForSelection_(input.listId, pool),
-    previouslyEmailed: attached.previouslyEmailed };
+    previouslyEmailed: attached.previouslyEmailed, skippedLines: attached.skippedLines, risky: attached.risky,
+    missingTimezone: attached.missingTimezone };
 }
 
 function agentDashboardUrl_(email) {

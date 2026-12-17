@@ -1527,6 +1527,26 @@ check('saved lists: upload once, reuse on different campaigns and sender sets, w
   app.call('archiveList', made.id);
   if (app.call('listSavedLists').length !== 0) throw new Error('archived list still shown');
 });
+check('a list says WHY people are left out: someone who replied is "replied to an earlier campaign", not "asked not to be emailed"', () => {
+  const app = seededCampaign_(['a@moveinsync.com']);
+  const csv = 'Email\nr1@example.com\nr2@example.com\nu1@example.com\nb1@example.com\nok@example.com\n';
+  const made = app.call('createListFromCsv', 'Why list', csv, 'why.csv');
+  app.insert('Suppression', [
+    { email: 'r1@example.com', reason: 'replied', source: 'reply:sender', added_at: new Date() },
+    { email: 'r2@example.com', reason: 'replied', source: 'reply:sender', added_at: new Date() },
+    { email: 'u1@example.com', reason: 'unsubscribe', source: 't', added_at: new Date() },
+    { email: 'b1@example.com', reason: 'bounce', source: 't', added_at: new Date() },
+  ]);
+  const sum = app.call('listSummary_', made.id);
+  if (sum.sendable !== 1 || sum.suppressed !== 4) throw new Error('repliers must still be held back: ' + JSON.stringify(sum));
+  if (sum.skipped.replied !== 2 || sum.skipped.optedOut !== 1 || sum.skipped.bounced !== 1) throw new Error('wrong reasons: ' + JSON.stringify(sum.skipped));
+  const text = sum.skippedLines.join(' | ');
+  if (!/2 people replied to an earlier campaign/.test(text) || !/1 person asked not to be emailed/.test(text) || !/1 address bounced before/.test(text))
+    throw new Error('the reasons are not said plainly: ' + text);
+  const att = app.call('attachListToCampaign', made.id, 'c1');
+  if (att.added !== 1 || att.skipped.replied !== 2 || !/replied to an earlier campaign/.test(att.skippedLines.join()))
+    throw new Error('attach did not report repliers as repliers: ' + JSON.stringify(att));
+});
 check('the console brings the Sheet up to date once per release, and not again', () => {
   const app = createFakeApps();
   app.bootstrap();
@@ -2265,7 +2285,7 @@ check('the Checks step says each guardrail in plain English, and blocks exactly 
   let r = app.call('reviewDraft', input);
   const text = (id) => (r.checks.find((c) => c.id === id) || {}).text || '';
   const level = (id) => (r.checks.find((c) => c.id === id) || {}).level;
-  if (!/95 of 100 people will get this.*5 asked not to be emailed/.test(text('list'))) throw new Error('list line: ' + text('list'));
+  if (!/95 of 100 people will get this.*5 people asked not to be emailed/.test(text('list'))) throw new Error('list line: ' + text('list'));
   if (!/pressing Send is your approval/.test(text('sender:' + me))) throw new Error('self: ' + text('sender:' + me));
   if (!/already said yes/.test(text('sender:asha@moveinsync.com'))) throw new Error('blanket: ' + text('sender:asha@moveinsync.com'));
   if (!/isn't set up yet.*invitation/.test(text('sender:newbie@moveinsync.com'))) throw new Error('new: ' + text('sender:newbie@moveinsync.com'));
@@ -4137,6 +4157,33 @@ check('pace: "minutes between emails" is really the gap, one email at a time, an
   // nothing typed: unchanged
   if (h(ago(120), 20, '') !== 0 || h(ago(120), 20) !== 0 || h(ago(241), 20, '') !== 1) throw new Error('the 4-minute floor changed for campaigns with no interval');
   if (!readFileSync('gateway/AgentApi.gs', 'utf8').includes('nextCampaign ? nextCampaign.interval_minutes')) throw new Error("the check-in does not use the campaign's interval");
+});
+
+check('Gmail send keeps · × • – ’ and non-breaking spaces (no "?" in subject or body)', () => {
+  // Utilities.base64Encode(string) with no charset turns every non-ASCII character into "?" — the fake does the same.
+  const sent = [];
+  const ctx = {
+    Utilities: {
+      base64Encode: (s, cs) => Buffer.from(typeof s === 'string' && cs !== 'UTF_8' ? s.replace(/[^\x00-\x7f]/g, '?') : s, 'utf8').toString('base64'),
+      base64EncodeWebSafe: (b) => Buffer.from(b).toString('base64url'),
+      newBlob: (s) => ({ getBytes: () => Buffer.from(s, 'utf8') }),
+      getUuid: () => '12345678-1234-1234-1234-123456789012',
+      Charset: { UTF_8: 'UTF_8' },
+    },
+    ScriptApp: { getOAuthToken: () => 't' },
+    UrlFetchApp: { fetch: (_u, o) => { sent.push(JSON.parse(o.payload)); return { getResponseCode: () => 200, getContentText: () => '{"id":"m1"}' }; } },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(readFileSync('shared/Mime.gs', 'utf8') + '\n' + readFileSync('agent/GmailApi.gs', 'utf8'), ctx);
+  const subject = 'MoveInSync’s year-end upgrade, 19 Dec – 3 Jan';
+  const html = '<p>BRIEFING · DECEMBER</p><p>4×</p><p>• Scope</p>';
+  ctx.sendMail_({ fromDisplayName: 'A', fromEmail: 'a@moveinsync.com', toEmail: 'b@example.com', replyTo: 'a@moveinsync.com', subject, html, text: 'BRIEFING · 4× • Scope' });
+  const raw = Buffer.from(sent[0].raw, 'base64url').toString('utf8');
+  const enc = /^Subject: =\?UTF-8\?B\?([^?]+)\?=/m.exec(raw);
+  if (!enc || Buffer.from(enc[1], 'base64').toString('utf8') !== subject) throw new Error('subject lost its characters: ' + (enc ? Buffer.from(enc[1], 'base64').toString('utf8') : 'not encoded'));
+  const parts = raw.split(/\r\n\r\n/).map((p) => p.split('\r\n')[0]).filter((l) => /^[A-Za-z0-9+/=]{8,}$/.test(l)).map((l) => Buffer.from(l, 'base64').toString('utf8'));
+  if (!parts.includes(html)) throw new Error('the HTML part lost its characters');
+  if (!parts.some((p) => p.includes('·') && p.includes('×') && !p.includes('<'))) throw new Error('the text part lost its characters');
 });
 
 await Promise.all(pendingChecks);

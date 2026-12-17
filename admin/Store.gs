@@ -406,10 +406,12 @@ function recordCampaignApproval_(campaignId, senderEmail, decision, decidedBy) {
 /**
  * Every suppressed address as a lookup object, from ONE read. isSuppressed_
  * re-reads the whole tab per call, so an import loop used it N times.
+ * Each value is the row's reason (always non-empty, so it still reads as true),
+ * so a screen can say WHY someone is left out: a reply is not an opt-out.
  */
 function suppressionSet_() {
   const set = {};
-  readRows_('Suppression').forEach(function (r) { set[String(r.email).toLowerCase()] = true; });
+  readRows_('Suppression').forEach(function (r) { set[String(r.email).toLowerCase()] = String(r.reason || 'manual'); });
   return set;
 }
 

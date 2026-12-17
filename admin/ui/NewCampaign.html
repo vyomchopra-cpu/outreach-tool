@@ -240,7 +240,7 @@
       const s = S.summary, box = $('ncSummary'); if (!s || !box) return;
       const line = function (tone, t) { return '<div class="checkline ' + tone + '"><span class="ico">' + (tone === 'ok' ? '✓' : tone === 'warn' ? '!' : '×') + '</span><span>' + t + '</span></div>'; };
       let h = line(s.sendable > 0 ? 'ok' : 'block', '<strong>' + ui.num(s.sendable) + ' of ' + ui.num(s.total) + '</strong> people can be emailed');
-      if (s.suppressed) h += line('ok', ui.plural(s.suppressed, 'person') + ' asked not to be emailed — left out');
+      (s.skippedLines || []).forEach(function (t) { h += line('ok', esc(t) + ' — left out'); });
       if (s.risky) h += line('ok', s.risky + ' addresses look risky (invalid or throwaway) — left out');
       if (s.previouslyEmailed) h += line('warn', s.previouslyEmailed + ' were emailed by an earlier campaign');
       if (s.verificationOn && s.unverified > 0) {
@@ -485,10 +485,18 @@
         }).catch(function (err) { b.disabled = false; $('ncGoMsg').className = 'msg bad'; $('ncGoMsg').textContent = err.message; });
       };
     }
+    // Who on the list was NOT queued, and why, so a smaller number than the list never comes as a surprise.
+    function leftOutNote(r) {
+      const why = (r.skippedLines || []).slice();
+      if (r.risky) why.push(r.risky + ' looked risky');
+      if (r.missingTimezone) why.push(r.missingTimezone + ' had no time zone');
+      return why.length ? '<div style="margin-top:6px">Left out: ' + esc(why.join(' · ')) + '.</div>' : '';
+    }
     function drawSent() {
       const r = S.sent; renderStepper(); $('ncNav').style.display = 'none'; $('ncSub').textContent = 'Sent for approval.';
       $('ncBody').innerHTML = '<div class="surface mint"><strong style="font-size:16px">"' + esc(S.name) + '" is on its way.</strong>'
-        + '<div style="margin-top:8px">' + ui.num(r.added) + ' people queued. Nothing goes to them until each sender approves, then a test and a few first emails run automatically.</div></div>'
+        + '<div style="margin-top:8px">' + ui.num(r.added) + ' people queued. Nothing goes to them until each sender approves, then a test and a few first emails run automatically.</div>'
+        + leftOutNote(r) + '</div>'
         + '<div class="sec-title">Approvals</div><div class="surface" style="background:var(--panel);border:1px solid var(--line);margin-top:6px">'
         + (r.approvals || []).map(function (a) { return '<div class="checkline ' + (a.action === 'blocked' ? 'block' : 'ok') + '"><span class="ico">' + (a.action === 'blocked' ? '×' : '✓') + '</span><span><strong>' + esc(who(a.email)) + '</strong> — ' + esc(a.action) + (a.detail ? ': ' + esc(a.detail) : '') + '</span></div>'; }).join('')
         + '</div><div style="margin-top:18px"><button id="ncView">See it on Campaigns</button> <button class="secondary" id="ncAgain">Start another</button></div>';
