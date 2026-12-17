@@ -6,6 +6,15 @@
  * inside Apps Script (via Utilities) and inside test/qa.mjs (via a Buffer stub).
  */
 
+/**
+ * A header value is one line. A line break inside it (a CSV cell with a quoted newline merged into the subject, a display
+ * name with one in it) would start a NEW header — "Bcc: someone@else.com" — so every value is flattened here, at the one
+ * place headers are written, whatever put the break there.
+ */
+function mimeHeaderValue_(text) {
+  return String(text == null ? '' : text).replace(/[\r\n\u2028\u2029\u0085\u000b\u000c]+/g, ' ').trim();
+}
+
 function mimeEncodeHeaderWord_(text, base64Fn) {
   // RFC 2047 — needed for any non-ASCII subject (e.g. a prospect's name with diacritics).
   if (/^[\x00-\x7F]*$/.test(text)) return text;
@@ -18,11 +27,11 @@ function mimeEncodeHeaderWord_(text, base64Fn) {
  */
 function buildMimeMessage_(opts, base64Fn, uuidFn) {
   const boundary = 'mis_outreach_' + uuidFn().replace(/-/g, '');
-  const subjectHeader = mimeEncodeHeaderWord_(opts.subject, base64Fn);
+  const subjectHeader = mimeEncodeHeaderWord_(mimeHeaderValue_(opts.subject), base64Fn);
   const lines = [
-    'From: "' + opts.fromDisplayName.replace(/"/g, '') + '" <' + opts.fromEmail + '>',
-    'To: ' + opts.toEmail,
-    'Reply-To: ' + opts.replyTo,
+    'From: "' + mimeHeaderValue_(opts.fromDisplayName).replace(/"/g, '') + '" <' + mimeHeaderValue_(opts.fromEmail) + '>',
+    'To: ' + mimeHeaderValue_(opts.toEmail),
+    'Reply-To: ' + mimeHeaderValue_(opts.replyTo),
     'Subject: ' + subjectHeader,
     'MIME-Version: 1.0',
     'Content-Type: multipart/alternative; boundary="' + boundary + '"',

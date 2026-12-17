@@ -33,6 +33,8 @@ function issueFixes_(kind) {
     campaign_stopped: [{ id: 'assign', label: 'Assign' }],
     kill_switch_on: [{ id: 'goto_kill', label: 'Open the kill switch' }],
     bounce_rate: [{ id: 'assign', label: 'Assign' }],
+    sender_paused: [{ id: 'resume_sender', label: 'Resume sending' }, { id: 'assign', label: 'Assign' }],
+    window_lapsed: [{ id: 'assign', label: 'Assign' }],
     unverified_risk: [{ id: 'goto_lists', label: 'Open lists' }, { id: 'assign', label: 'Assign' }],
     optout_check_overdue: [{ id: 'optouts_checked', label: 'I checked — nothing new' }, { id: 'optouts_paste', label: 'Paste opt-outs' }],
   };
@@ -120,6 +122,24 @@ function desiredIssues_(now) {
         summary: '"' + c.name + '": first emails sent — waiting for you to release the rest',
         detail: String(c.auto_note).replace(/^Needs a person:\s*/, '') });
     }
+  });
+
+  // A sender the bounce rule paused, or whose approved days ran out while mail was still waiting for them.
+  senders.forEach(function (s) {
+    const waiting = pending.filter(function (q) { return q.sender_email === s.email; }).length;
+    if (s.status === 'paused') {
+      const why = findRow_('Control', 'sender_paused:' + s.email);
+      out.push({ kind: 'sender_paused', key: 'sender_paused:' + s.email, severity: 'critical', senderEmail: s.email, people: Math.max(1, waiting),
+        summary: senderLabel_(s) + ' is paused' + (waiting ? ' — ' + waiting + ' email(s) waiting' : ''),
+        detail: (why && why.value ? why.value : 'Sending was stopped') + '. Nobody else is affected. Look at the addresses that bounced, then resume.' });
+      return;
+    }
+    // A lapse from long ago with old mail still on the books is history, not a problem for today (the "August problem").
+    const lapsedRecently = s.sends_expire_at && (now - new Date(s.sends_expire_at)) < 30 * 864e5;
+    if (s.status === 'revoked' || !waiting || !senderState_(s, now).expired || !lapsedRecently) return;
+    out.push({ kind: 'window_lapsed', key: 'window_lapsed:' + s.email, severity: 'critical', senderEmail: s.email, people: waiting,
+      summary: senderLabel_(s) + '\'s approval has ended — ' + waiting + ' email(s) cannot go out',
+      detail: 'The days ' + senderLabel_(s) + ' approved ended ' + istLabel_(s.sends_expire_at) + '. The rest of their list stays unsent until they approve more days.' });
   });
 
   // Stopped because something failed (not because a person pressed Stop).
@@ -349,6 +369,14 @@ function emailSenderRestartLink(senderEmail) {
   if (!sent) throw new Error('The email could not be sent — try again in a minute');
   logEvent_(actor, 'admin_action', { senderEmail: email, detail: { action: 'email_restart_link' } });
   return { sentTo: email };
+}
+
+/** Puts a sender the bounce rule paused back to work. Counting bounces starts again from now. */
+function resumePausedSender(senderEmail) {
+  const actor = requireAdmin_();
+  const email = String(senderEmail || '').toLowerCase().trim();
+  if (!resumeSender_(email, actor)) throw new Error('That sender is not paused.');
+  return { resumed: email };
 }
 
 /** Re-asks the senders a campaign is still waiting on. */

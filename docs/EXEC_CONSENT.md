@@ -6,14 +6,19 @@ onboarding email/deck should be built from — it is not itself that deck.
 
 ## What we tell them, before they authorize anything
 
-1. **What we can do:** send email as you, from your account, on a schedule
-   you and an admin agree to. Nothing else.
-2. **What we structurally cannot do:** read your inbox, read anyone's reply,
-   see attachments, or see anything beyond the fact that a reply or bounce
-   arrived. This isn't a promise we're asking you to trust — it's enforced
-   by the Google permission scopes on the consent screen you're about to see.
-   Read them; they say `gmail.send`, not `gmail.readonly`. One of them,
-   `gmail.labels`, lets us add three labels to your Gmail; it covers labels only.
+1. **What we can do** — the permission screen lists exactly this: send email as
+   you, on a schedule you and an admin agree to; add labels and filters (so
+   replies, bounces and opt-outs are sorted; `gmail.labels`, `gmail.settings.basic`);
+   see who an email is from and its subject (`gmail.metadata`), to know who replied
+   or an email bounced; see your email address; and run by itself in the
+   background and talk to our outreach system.
+2. **What we structurally cannot do:** open or read what your emails say, read
+   anyone's reply, or see attachments. This isn't a promise we're asking you to
+   trust — it's enforced by the Google permission scopes on the consent screen
+   you're about to see. Read them; they say `gmail.metadata`, not `gmail.readonly`.
+   The page the sender approves on (`agent/ui/Approve.html`) and the invite
+   (`delegationInviteText` in `admin/Delegation.gs`) use these same words, and a
+   test fails if a permission is added without words for it.
 3. **What we see on our side:** send counts, reply/bounce counts (never
    content), and the campaign content itself (since you approve every
    campaign before it sends under your name).

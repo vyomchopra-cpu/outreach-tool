@@ -125,7 +125,7 @@ Global and permanent. Checked at queue time **and again at send time**.
 | Column | Type | Notes |
 |---|---|---|
 | `email` | string | Primary key |
-| `reason` | enum | `unsubscribe` · `bounce_hard` · `manual` · `complaint` |
+| `reason` | enum | `unsubscribe` · `bounce` · `replied` · `manual` · `complaint`. A bounce is recorded as `bounce` whether the mailbox is full or closed — header-only detection cannot tell. `replied`: the agent cannot read a reply, so any reply holds the person back; delete the row here to release them. |
 | `source` | string | Campaign id or admin email |
 | `added_at` | datetime | |
 
@@ -152,7 +152,7 @@ Daily rollup driven by a nightly trigger, plus manual Postmaster entry.
 |---|---|
 | `date`, `sender_email` | |
 | `sent`, `bounced`, `replied`, `unsubscribed` | |
-| `bounce_rate` | Auto-halt above 3% rolling |
+| `bounce_rate` | The sender's bounces over the last 7 days (since the last resume) as a % of their sends in that time. Above 3% — with at least 2 bounces and 10 sends — pauses that sender (`Senders.status = paused`; reason in `Control` key `sender_paused:<email>`). |
 | `complaint_rate` | Entered from Google Postmaster Tools; auto-halt above 0.1% |
 
 ## `AccessGrants`

@@ -251,7 +251,7 @@ This buys exactly four things, which are the four that make outreach viable:
 | Central Sheet unreachable | Agent sends nothing. Fails closed, always. |
 | Send returns 4xx | Row marked failed with reason, no retry (bad address stays bad) |
 | Send returns 5xx / quota | Exponential backoff, max 3 attempts, then failed |
-| Bounce rate > 3% | **All campaigns halt**, all senders, admin alert. Manual release only. |
+| Bounces: 2 or more, and over 3% of that sender's last 7 days of sends (at least 10 sent) | **That sender is paused** and shows on Home; everyone else keeps sending. An admin resumes it by hand, which restarts the count. A bounced address is also put on the never-email list. |
 | Kill switch set | Every agent stops at its next tick, within 5 minutes |
 
 The bias everywhere is **fail closed**. An outreach tool that sends when confused

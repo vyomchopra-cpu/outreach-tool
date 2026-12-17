@@ -20,6 +20,11 @@ const DAILY_CAP_RAMP = [
 
 const GOVERNANCE = {
   bounceRateHaltPct: 3.0,
+  // The bounce rule looks at a sender's last few days, not at "today": a bounce comes back hours after the send, so a
+  // same-day ratio is wrong in both directions. One stray bounce is noise; it takes this many, over this many sends.
+  bounceWindowDays: 7,
+  bounceMinSends: 10,
+  bounceMinCount: 2,
   complaintRateHaltPct: 0.1,
   agentStaleMinutes: 30,
   seedSendMaxAgeHours: 24,
@@ -37,7 +42,7 @@ const MAX_HTML_BYTES = 102 * 1024; // Gmail clips above this — hard preflight 
  */
 const SEED_MAILBOXES = [
   'vyom.chopra@moveinsync.com',
-  'vyom2724@gmail.com',            // Gmail web — the client most recipients use
+  // 'vyom2724@gmail.com',         // Gmail web, a personal account — switched off with the rest of the outside test access
   // 'seed-outlook-desktop@...',   // the Word rendering engine — the usual culprit
   // 'seed-apple-mail@...',
   // 'seed-gmail-mobile@...',
@@ -70,9 +75,8 @@ const REPLY_TO_DOMAIN = 'moveinsync.com';
  *
  * Nothing else in the tool depends on it being populated.
  */
-const EXTERNAL_TEST_DELEGATORS = [
-  'vyom2724@gmail.com',
-];
+// Cleared: the approval flow is proven, so the test access is closed. A test pins this empty (test/qa.mjs).
+const EXTERNAL_TEST_DELEGATORS = [];
 
 /** The one place "may this account take part at all" is decided. */
 function isAllowedAgentUser_(email) {

@@ -45,14 +45,14 @@ function setupHealthMonitoring_() {
 function detectBounceRate_() {
   const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
   const rows = readRows_('Health', function (h) { return h.date === today; });
-  const worst = rows.filter(function (h) { return h.bounce_rate > GOVERNANCE.bounceRateHaltPct; })
+  const worst = rows.filter(function (h) { return h.bounce_rate > GOVERNANCE.bounceRateHaltPct && h.bounced >= GOVERNANCE.bounceMinCount; })
     .sort(function (a, b) { return b.bounce_rate - a.bounce_rate; })[0];
   if (!worst) return null;
   return {
     severity: 'critical', detector: 'bounce_rate',
-    summary: worst.sender_email + ' bounce rate ' + worst.bounce_rate.toFixed(1) + '% (halts at ' + GOVERNANCE.bounceRateHaltPct + '%)',
-    detail: worst.bounced + ' bounced of ' + worst.sent + ' sent today. The kill switch should already be on from this — '
-      + 'if it is not, that is itself a second bug worth reporting.',
+    summary: worst.sender_email + ' bounce rate ' + worst.bounce_rate.toFixed(1) + '% over ' + GOVERNANCE.bounceWindowDays + ' days (pauses at ' + GOVERNANCE.bounceRateHaltPct + '%)',
+    detail: worst.bounced + ' bounced today; over the last ' + GOVERNANCE.bounceWindowDays + ' days the rate is above the limit. '
+      + 'That sender is paused automatically — other senders keep sending.',
   };
 }
 

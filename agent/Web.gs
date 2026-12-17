@@ -191,7 +191,7 @@ function repairSignalsHtml_() {
     return '<p style="color:#b93a31"><strong>Reply and bounce tracking is not set up yet.</strong></p>'
       + (auth.authUrl
         ? '<p><a href="' + auth.authUrl + '" target="_blank" rel="noopener">Allow the missing permission</a>, then reload '
-          + 'this page. It lets the tool add labels to your Gmail. It still cannot read your emails.</p>'
+          + 'this page. It lets the tool add labels to your Gmail. It still can\'t open or read what your emails say.</p>'
         : '<p>Send this to whoever asked you to approve: <code>' + detail + '</code></p>');
   }
 }

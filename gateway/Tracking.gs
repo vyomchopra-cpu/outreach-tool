@@ -108,16 +108,25 @@ function handleTrackingPixel_(e) {
  */
 function handleTrackedLink_(e) {
   const target = String(e.parameter.u || '');
-  const safe = /^https?:\/\//i.test(target);
-
+  const web = /^https?:\/\//i.test(target);
+  // Redirect only when the id is a real send AND the address is one that campaign's own email links to. Without both,
+  // this is an open redirect on a Google-owned domain: anyone could mint a script.google.com link that forwards to a site
+  // of their choosing. If the Sheet cannot be read at all we cannot check, and a dead link in mail sent under a person's
+  // name is worse than the narrow risk, so only that failure falls back to redirecting (and records nothing).
+  let allowed = false;
+  let row = null;
   try {
-    const row = queueRowForTrackingId_(e.parameter.ln);
-    if (row && safe) recordTrackingEvent_('click', row, target, e.parameter.ua || '');
+    row = queueRowForTrackingId_(e.parameter.ln);
+    allowed = web && !!row && trackedTargetBelongsTo_(row, target);
   } catch (err) {
-    console.error('[tracking] link: ' + err.message);
+    console.error('[tracking] link lookup: ' + err.message);
+    allowed = web && !/[\\\s\u0000-\u001f]/.test(target);
+    row = null;
   }
-
-  if (!safe) {
+  if (allowed && row) {
+    try { recordTrackingEvent_('click', row, target, e.parameter.ua || ''); } catch (err) { console.error('[tracking] link: ' + err.message); }
+  }
+  if (!allowed) {
     return HtmlService.createHtmlOutput('<p>That link is not valid.</p>');
   }
   // Apps Script cannot emit a 302, so this is a client-side hop. Kept
@@ -129,6 +138,31 @@ function handleTrackedLink_(e) {
     + '<p style="font-family:sans-serif">Taking you there… '
     + '<a href="' + escaped + '">continue</a></p>'
   ).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/** The host of an http(s) address, lower-cased, ignoring any user:pass@ in front of it. '' if it has none. */
+function hostOfUrl_(url) {
+  const m = String(url).match(/^https?:\/\/(?:[^\/?#@]*@)?([^\/?#:]+)/i);
+  return m ? m[1].toLowerCase() : '';
+}
+
+/**
+ * Is this address one the campaign's own email links to? Compared by host, so a per-person path or query still works.
+ * Refuses anything a browser could read differently from this parser (a backslash, whitespace, control characters).
+ * A campaign whose links are themselves merge tags has no fixed hosts to compare, so only the send itself is checked.
+ */
+function trackedTargetBelongsTo_(queueRow, target) {
+  if (/[\\\s\u0000-\u001f]/.test(target)) return false;
+  const want = hostOfUrl_(target);
+  if (!want) return false;
+  const campaign = findRow_('Campaigns', queueRow.campaign_id);
+  if (!campaign) return false;
+  const source = String(campaign.body_source || '');
+  if (/href\s*=\s*["']\s*\{\{/i.test(source)) return true;
+  const re = /https?:\/\/(?:[^\/?#@"'\s<>]*@)?([^\/?#:"'\s<>]+)/gi;
+  let m;
+  while ((m = re.exec(source))) { if (m[1].toLowerCase() === want) return true; }
+  return false;
 }
 
 /** True when a doGet is a tracking request rather than someone opening the endpoint in a browser. */

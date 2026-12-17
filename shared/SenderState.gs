@@ -17,18 +17,23 @@ function senderState_(row, now) {
   const expiresAt = row.sends_expire_at ? new Date(row.sends_expire_at) : null;
   const expired = !!expiresAt && expiresAt <= at;
   const active = row.status === 'active';
+  // Whoever is allowed to take part at all (shared/Config.gs). A row for anyone else — a test account left over from before the
+  // outside test access was closed — can never send, however active it still looks in the Sheet.
+  const allowed = isAllowedAgentUser_(row.email);
   const lastBeat = row.last_heartbeat ? new Date(row.last_heartbeat) : null;
   const staleMs = GOVERNANCE.agentStaleMinutes * 60 * 1000;
 
   let reason = '';
-  if (!active) reason = 'status is ' + row.status;
+  if (!allowed) reason = 'not a ' + REPLY_TO_DOMAIN + ' account';
+  else if (!active) reason = 'status is ' + row.status;
   else if (expired) reason = 'the window they granted ended ' + expiresAt.toISOString().slice(0, 10);
 
   return {
     exists: true,
     active: active,
     expired: expired,
-    canSend: active && !expired,
+    allowed: allowed,
+    canSend: active && !expired && allowed,
     stale: !lastBeat || (at - lastBeat) > staleMs,
     expiresAt: expiresAt,
     permanent: !expiresAt,

@@ -53,6 +53,7 @@
       release: function (i) { if (confirm('Release the rest of this campaign now? Only do this if the first emails look right in the sender\'s Sent folder.')) call('releaseCanary', [i.campaignId], 'Released — the rest are scheduled'); },
       stop: function (i) { if (confirm('Stop "' + i.campaignName + '"? Nothing more is sent until an admin resumes it.')) call('stopAutoCampaign', [i.campaignId], 'Campaign stopped'); },
       nudge: function (i) { call('nudgeApproval', [i.campaignId], 'Reminder sent'); },
+      resume_sender: function (i) { if (confirm('Resume sending for ' + who(i.senderEmail) + '? Check the addresses that bounced first.')) call('resumePausedSender', [i.senderEmail], 'Sending resumed for ' + who(i.senderEmail)); },
       goto_kill: function () { window.showView('adminKill'); },
       goto_lists: function () { window.showView('lists'); },
       optouts_checked: function (i) { call('markOptoutsChecked', [i.senderEmail, ''], 'Recorded — thanks'); },
