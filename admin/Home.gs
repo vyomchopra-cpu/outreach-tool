@@ -65,6 +65,15 @@ function campaignMetrics_(campaign, recipients, sentRows, sendersByEmail, now, t
     const s = sendersByEmail[e];
     return s && s.capabilities && s.capabilities.signals === true;
   });
+  // Replies and bounces are only found when the sender's app runs and looks at the inbox. If it has stopped, the count
+  // is what was known when it stopped, and a 0 there is not "nobody replied". The screen is told who and since when.
+  const behind = signalsOn ? pool.map(function (e) { return sendersByEmail[e]; }).filter(function (s) { return senderState_(s, now).stale; }) : [];
+  const stale = behind.length ? {
+    who: behind.map(senderLabel_).join(', '),
+    since: behind.map(function (s) { return s.last_heartbeat ? new Date(s.last_heartbeat).getTime() : 0; })
+      .reduce(function (a, b) { return Math.min(a, b); }),
+  } : null;
+  if (stale) stale.since = stale.since ? istLabel_(new Date(stale.since)) : '';
   const replied = recipients.filter(function (r) { return r.status === 'replied'; }).length;
   const bounced = recipients.filter(function (r) { return r.status === 'bounced'; }).length;
   const meetings = recipients.filter(function (r) { return !!r.meeting_at; }).length;
@@ -105,10 +114,10 @@ function campaignMetrics_(campaign, recipients, sentRows, sendersByEmail, now, t
     opens: opens,
     clicks: clicks,
     replies: signalsOn
-      ? { state: 'measured', count: replied, of: sentCount, pct: pctOf_(replied, sentCount) }
+      ? { state: 'measured', count: replied, of: sentCount, pct: pctOf_(replied, sentCount), stale: stale }
       : { state: 'unavailable', why: 'Replies can\'t be seen yet' },
     bounces: signalsOn
-      ? { state: 'measured', count: bounced, of: sentCount, pct: bouncePct, limit: GOVERNANCE.bounceRateHaltPct, over: bouncePct > GOVERNANCE.bounceRateHaltPct }
+      ? { state: 'measured', count: bounced, of: sentCount, pct: bouncePct, limit: GOVERNANCE.bounceRateHaltPct, over: bouncePct > GOVERNANCE.bounceRateHaltPct, stale: stale }
       : { state: 'unavailable', why: 'Bounces can\'t be seen yet', limit: GOVERNANCE.bounceRateHaltPct },
     meetings: { state: 'manual', count: meetings, why: 'Logged by hand' },
   };
