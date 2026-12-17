@@ -48,16 +48,31 @@ function planForSender_(campaign, senderEmail, recipients, queuedForCampaign) {
     const nowLocal = localMinutes_(new Date(), timeZone, formatInZoneViaUtilities_);
     return Math.max(0, nowLocal - SEND_WINDOW.startHour * 60);
   };
+  /**
+   * Is today's window (nearly) over in this time zone? Then the plan starts on the next business day, and EVERY day
+   * moves with it. dueAtNotInPast_ used to move only today's slots to tomorrow, on top of the slots already planned
+   * for tomorrow: a campaign started after about 16:40 put two days of email (40) on one day.
+   */
+  const startShift = {};
+  const startShiftFor_ = function (timeZone) {
+    if (interval) return 0;
+    if (!(timeZone in startShift)) {
+      const today = businessDayOffset_(new Date(), 0);
+      const dayEnd = dueAtUtcForSlot_(today, SEND_WINDOW.startHour, windowMinutes, timeZone, formatInZoneViaUtilities_).getTime();
+      startShift[timeZone] = Date.now() + 3 * 60000 >= dayEnd - 15 * 60000 ? 1 : 0; // the same test as dueAtNotInPast_
+    }
+    return startShift[timeZone];
+  };
   const queueRows = [];
   let lastDue = null;
   recipients.forEach(function (recipient, idx) {
     const globalIndex = alreadyQueued + idx;
     const slot = scheduleSlotForIndex_(globalIndex, capLookup);
-    const sendDate = businessDayOffset_(new Date(), slot.dayOffset);
     const timeZone = campaign.tz_mode === 'recipient' ? recipient.recipient_tz : senderRow.timezone;
     if (!timeZone) {
       throw new Error('No timezone available for recipient ' + recipient.email + ' (tz_mode=' + campaign.tz_mode + ')');
     }
+    const sendDate = businessDayOffset_(new Date(), slot.dayOffset + startShiftFor_(timeZone));
     const minuteOffset = interval
       ? fixedIntervalMinutes_(slot.slotIndex, interval, anchorFor_(slot.dayOffset, timeZone))
       : jitteredSlotMinutes_(slot.slotIndex, windowMinutes, slot.capThatDay, 0.4);
