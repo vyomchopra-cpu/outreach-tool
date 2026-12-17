@@ -10,11 +10,12 @@ Design by Opus, implementation by Sonnet. Read `docs/BUILD_ORDER.md` first.
 
 ## The promise, and why it is structural
 
-> "We can send as you. We can never read your mail."
+> "We can send as you. We can never open or read what your emails say."
 
 This is enforced by **OAuth scope**, not by policy. The sender agent holds
 `gmail.send`, `gmail.settings.basic`, `gmail.metadata` and `gmail.labels` (add
-labels, nothing in a message). Message bodies and snippets are not merely un-fetched — they are unavailable to the granted token.
+labels, nothing in a message). Message bodies and snippets are not merely un-fetched — they are unavailable to the granted token. It does
+see who a message is from and its subject (`gmail.metadata`), and the approval page and invite say so in the same words as Google's screen.
 An exec can verify this on the consent screen before clicking Allow.
 
 If that promise ever weakens, the product is dead. Hence the hard rules below.
@@ -115,7 +116,7 @@ troubleshooting order.
 |---|---|
 | Scope tier | **B** where the Gmail API is reachable; degrades to send-only + manual filters otherwise — see `docs/GCP_CONSTRAINT.md` |
 | Campaign shape | **Single-touch** (`ALLOW_MULTI_TOUCH = false`) while reply detection is unavailable |
-| Sending domain | **Primary corporate domain**, strict governance + auto-halt |
+| Sending domain | **Primary corporate domain**, strict governance + per-sender auto-pause on bounces |
 | Send window | 09:00–17:00, business days, sender- or recipient-local — chosen per campaign |
 | Daily cap per mailbox | 10 → 15 → 20 ramp |
 | Content | HTML + plain-text alternative, lightweight semantic HTML |
@@ -128,4 +129,4 @@ troubleshooting order.
 node test/qa.mjs
 ```
 
-Must pass before every release. No exceptions, same as the rewriter.
+Must pass before every release. No exceptions, same as the rewriter. If you are picking this repo up cold, start at `docs/HANDOFF.md`.

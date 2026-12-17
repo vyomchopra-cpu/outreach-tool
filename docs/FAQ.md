@@ -57,9 +57,13 @@ Permanent, and it applies to every campaign, not just this one — checked
 again at the moment of send, not only when you add them.
 
 **A recipient bounced — will they get emailed again?**
-Not by this campaign; a bounce marks that recipient's row and nothing more
-is queued to them. Reply/bounce *detection* itself is currently manual (see
-below) — the exec sees the bounce in their own inbox and someone records it.
+No. A bounced address goes on the never-email list, so no later campaign mails it either, and anything still queued to it is cancelled.
+Repeated bounces (2 or more, over 3% of that sender's last 7 days) pause that one sender; Home shows it with a Resume button.
+Bounce *detection* needs the Gmail API (see below); without it someone records bounces by hand.
+
+**Someone replied — will they be emailed again?**
+No. We cannot read the reply, so any reply holds that person out of every later campaign. To release someone, delete their row on the
+Suppression tab.
 
 **Why is reply detection sometimes automatic and sometimes manual?**
 Automatic detection needs one Google Cloud permission that isn't available

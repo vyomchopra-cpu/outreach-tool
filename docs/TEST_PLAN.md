@@ -105,6 +105,10 @@ guard — that is why they live server-side.
 | Import an address already suppressed | counted as `suppressed`, never queued |
 | Kill switch on → wait one poll | agent goes idle; nothing sends |
 | An address in `Suppression` | never receives mail from any campaign |
+| Two bounces across 10+ sends from one sender | only that sender is paused; Home shows "X is paused" with Resume |
+| A reply, then a new campaign containing that person | they are skipped as suppressed (`replied`) |
+| A tracked link edited to another site | "That link is not valid." (no redirect) |
+| CSV cell with a line break in a merged subject | the subject is one line; no extra header in the sent message |
 
 ---
 

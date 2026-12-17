@@ -232,10 +232,10 @@ Replies arrive pre-sorted into the exec's sidebar. Gmail did the sorting.
 This buys exactly four things, which are the four that make outreach viable:
 
 1. **Auto-pause on reply** — matches `In-Reply-To` against sent `Message-ID`,
-   halts every remaining follow-up for that recipient. Without this, follow-up #2
+   halts every remaining follow-up for that recipient, and holds them out of every later campaign (we cannot read the reply, so any reply counts as "stop"). Without this, follow-up #2
    fires at someone who already said "please stop." That is the incident Tier A
    could not prevent, and the whole reason Tier B is worth one more scope line.
-2. **Bounce detection** — feeds the 3% auto-halt circuit breaker.
+2. **Bounce detection** — a bounced address goes on the never-email list, and repeated bounces pause that one sender (see §6).
 3. **Unsubscribe honouring** — `From` header out of the Unsubscribes label →
    permanent global suppression. Compliant unsubscribe with zero read access.
 4. **Honest dashboard numbers** — reply and bounce *counts*, never content.
