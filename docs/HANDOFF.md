@@ -6,7 +6,7 @@ this file described the first build and one IT blocker; that is long resolved, s
 ## One-line status
 The tool is built, deployed and in pilot (version 0.21.0, released 2026-12-15). A QA pass plus a CTO-lens review (the "Akash review")
 found gaps. **PR #1 is merged (`f8d1f32`) and the three Apps Script projects were redeployed on 2026-12-17** to their existing
-deployment ids: gateway @36, agent @43, console @50. **The pixel relay container (`tracking-relay/`) has NOT been redeployed**: its owner must do it
+deployment ids: gateway @37, agent @44, console @51 (the last redeploy, 2026-12-17, shipped PR #3: the invite link now says "already approved" instead of asking again). **The pixel relay container (`tracking-relay/`) has NOT been redeployed**: its owner must do it
 to get the 400 fix, and until then `GET //` can still crash the live relay (do not probe it that way).
 
 ## Where the work is
