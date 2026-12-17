@@ -1757,6 +1757,60 @@ function issueWorld_(opts = {}) {
   return { app, now, hoursAgo, sender, camp, queued };
 }
 
+check('a sender is never scheduled into the past: today\'s slots fit into what is left of the window', () => {
+  const app = createFakeApps(); app.bootstrap();
+  const thursday = new Date(2026, 11, 17);                        // calendar day only; the zone is passed separately
+  const due = (offset, nowIso) => app.call('dueAtNotInPast_', thursday, offset, 480, 'Asia/Kolkata', new Date(nowIso)).getTime();
+  const IST = (hh, mm) => Date.parse('2026-12-17T00:00:00Z') + ((hh * 60 + mm) - 330) * 60000;   // an Indian wall-clock time on 17 Dec, as UTC
+  // launched at 15:14 India time (the real Test_1 case): every slot must be after now, in the same order, and before the window closes
+  const nowIso = '2026-12-17T09:44:36Z';
+  const slots = [30, 120, 260, 400, 479].map((m) => due(m, nowIso));
+  slots.forEach((s) => {
+    if (s < Date.parse(nowIso) + 2 * 60000) throw new Error('a slot is still in the past: ' + new Date(s).toISOString());
+    if (s > IST(17, 0)) throw new Error('a slot is after the window closes: ' + new Date(s).toISOString());
+  });
+  if (slots.some((s, i) => i && s <= slots[i - 1])) throw new Error('squeezing changed the order, or collapsed slots onto one minute');
+  // launched before the window opens: left exactly as laid out
+  if (due(120, '2026-12-17T02:00:00Z') !== IST(11, 0)) throw new Error('a slot on a day that has not started was moved');
+  // launched with 10 minutes of the window left: everything moves to the next business day, not into the last few minutes
+  const late = due(120, '2026-12-17T11:20:00Z');
+  if (late < IST(9, 0) + 864e5) throw new Error('a launch at 16:50 still scheduled into today: ' + new Date(late).toISOString());
+  // the real planner uses it: nothing it writes is due in the past
+  const w = issueWorld_();
+  w.app.insert('Senders', [w.sender('a@moveinsync.com', { last_heartbeat: new Date() })]);
+  w.app.insert('Campaigns', [w.camp('c1', { status: 'preflight_passed', sender_pool: 'a@moveinsync.com' })]);
+  const recips = Array.from({ length: 5 }, (_, i) => ({ id: 'c1-r' + i, campaign_id: 'c1', email: 'p' + i + '@example.com', assigned_sender: 'a@moveinsync.com', status: 'queued' }));
+  const before = Date.now();
+  const plan = w.app.call('planForSender_', w.app.rows('Campaigns')[0], 'a@moveinsync.com', recips, []);
+  plan.queueRows.forEach((q) => { if (new Date(q.due_at_utc).getTime() < before) throw new Error('planForSender_ scheduled a send in the past: ' + q.due_at_utc); });
+});
+check('approving is not a check-in: a sender whose app never ran does not look alive', () => {
+  const gw = createFakeApps({ project: 'gateway' }); gw.bootstrap();
+  gw.insert('Delegations', [{ id: 'd1', requested_by: 'vyom.chopra@moveinsync.com', delegator_email: 'anamika@moveinsync.com', status: 'pending',
+    claim_token: 'abc123', days_requested: 8, created_at: new Date() }]);
+  gw.call('approveDelegation', 'abc123', 'anamika@moveinsync.com', 'secret', 8, 'blanket', 'Anamika', 'Asia/Kolkata');
+  const row = gw.rows('Senders').find((s) => s.email === 'anamika@moveinsync.com');
+  if (row.last_heartbeat) throw new Error('approving stamped a heartbeat, so a sender whose timer never ran looked alive: ' + row.last_heartbeat);
+  if (!gw.call('senderState_', row).stale) throw new Error('a sender with no heartbeat is not treated as stale');
+});
+check('the test email step says queued, and warns within half an hour when it is not picked up', () => {
+  const w = autoWorld_({ senders: ['vyom.chopra@moveinsync.com', 'asha@moveinsync.com'], people: 6 });
+  w.start(); w.advance();
+  if (!/queued/.test(w.camp().auto_note) || /Test emails sent/.test(w.camp().auto_note)) throw new Error('the note claims the test emails were sent when they are only queued: ' + w.camp().auto_note);
+  w.advance(31);
+  if (!/still not sent after/.test(w.camp().auto_note)) throw new Error('no warning 31 minutes after a test email that never went out: ' + w.camp().auto_note);
+});
+check('whoever hears about a stuck sender also gets that sender\'s restart link', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com', { last_heartbeat: w.hoursAgo(3) })]);
+  app.insert('Campaigns', [w.camp('c1')]);
+  app.insert('Queue', w.queued('c1', 'asha@moveinsync.com', 4, w.hoursAgo(1)));
+  app.call('runIssueCheck_', now);
+  const toAdmin = app.stats.mail.find((m) => m.to === 'vyom.chopra@moveinsync.com');
+  if (!toAdmin) throw new Error('the admin was not told');
+  if (!/\?repair=1/.test(toAdmin.body) || !/asha@moveinsync\.com opens this once/.test(toAdmin.body)) throw new Error('the admin was told "the restart link fixes it" with no link to pass on:\n' + toAdmin.body);
+});
 check('issues: opened once, refreshed without re-alerting, and resolved by the system when the cause clears', () => {
   const w = issueWorld_();
   const { app, now } = w;

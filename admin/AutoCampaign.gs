@@ -28,7 +28,7 @@
 const AUTO_ACTOR = 'system:auto-advance';
 const AUTO_SOAK_MINUTES = 60;
 const AUTO_SAFE_PCT_REQUIRED = 95;
-const AUTO_SEED_WAIT_MINUTES = 120;
+const AUTO_SEED_WAIT_MINUTES = 30; // the senders' apps check in about every 5 minutes; past this, say so
 const AUTO_LEASE_SECONDS = 240;
 const AUTO_INVITE_DAYS = 14;
 /**
@@ -381,7 +381,7 @@ function advanceCampaign_(campaign, now, killed) {
     if (stale.length) { noteAuto_(campaign, 'Approved. Waiting for ' + stale.join(', ') + '\'s sender app to check in'); return 'waiting for sender app'; }
     const runTag = enqueueSeedSend_(id, AUTO_ACTOR, true);
     transitionCampaign_(id, [CAMPAIGN_STATUS.awaiting_approval], CAMPAIGN_STATUS.seeding,
-      { seed_run_tag: runTag, auto_note: 'Test emails sent from ' + pool.length + ' sender(s)' });
+      { seed_run_tag: runTag, auto_note: 'Test emails queued for ' + pool.length + ' sender(s) — they go out when each sender\'s app next checks in' });
     return 'seeding started';
   }
 
