@@ -61,7 +61,10 @@ function planForSender_(campaign, senderEmail, recipients, queuedForCampaign) {
     const minuteOffset = interval
       ? fixedIntervalMinutes_(slot.slotIndex, interval, anchorFor_(slot.dayOffset, timeZone))
       : jitteredSlotMinutes_(slot.slotIndex, windowMinutes, slot.capThatDay, 0.4);
-    const dueAt = dueAtUtcForSlot_(sendDate, SEND_WINDOW.startHour, minuteOffset, timeZone, formatInZoneViaUtilities_);
+    // A fixed interval already anchors on "now" above; the spread-out default must not schedule into the past either.
+    const dueAt = interval
+      ? dueAtUtcForSlot_(sendDate, SEND_WINDOW.startHour, minuteOffset, timeZone, formatInZoneViaUtilities_)
+      : dueAtNotInPast_(sendDate, minuteOffset, windowMinutes, timeZone, new Date());
     queueRows.push({
       id: recipient.id + '-q',
       campaign_id: campaign.id,

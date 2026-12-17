@@ -181,7 +181,9 @@ function approveDelegation(token, assertedEmail, secretPlain, days, mode, displa
     daily_cap_override: (existing && existing.daily_cap_override) || '',
     timezone: timezone || (existing && existing.timezone) || 'Asia/Kolkata',
     agent_version: (existing && existing.agent_version) || '',
-    last_heartbeat: new Date(),
+    // Approving is not the sender app checking in. Stamping it here made a sender whose timer never ran look alive for 30 minutes, and a
+    // campaign started its test email against an app that was not running. Only a heartbeat from the app itself counts.
+    last_heartbeat: (existing && existing.last_heartbeat) || '',
     secret_hash: sha256Hex_(secretPlain),
     consent_recorded_at: new Date(),
     capabilities: (existing && existing.capabilities) || null,

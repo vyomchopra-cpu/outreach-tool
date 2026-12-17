@@ -293,8 +293,13 @@ function notifyIssueOpened_(issue) {
   const told = [];
   who.forEach(function (email) {
     const lines = [issue.summary, '', issue.detail];
-    if ((issue.kind === 'agent_dead' || issue.kind === 'queue_backlog') && email === String(issue.sender_email).toLowerCase()) {
+    const stuckAgent = issue.kind === 'agent_dead' || issue.kind === 'queue_backlog';
+    if (stuckAgent && email === String(issue.sender_email).toLowerCase()) {
       lines.push('', 'To get it going again, open this once while signed in as yourself:', agentRepairUrlFor_(email));
+    } else if (stuckAgent && issue.sender_email) {
+      // The detail text talks about "the restart link"; the person reading this is not the sender, so give them the link to pass on.
+      lines.push('', 'To get it going again, ' + issue.sender_email + ' opens this once while signed in as themselves:', agentRepairUrlFor_(issue.sender_email));
+      if (consoleUrl_()) lines.push('', 'Console: ' + consoleUrl_());
     } else if (consoleUrl_()) {
       lines.push('', 'Open it: ' + consoleUrl_());
     }

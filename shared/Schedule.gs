@@ -127,6 +127,26 @@ function dueAtUtcForSlot_(dateOnly, startHour, minuteOffset, timeZone, formatInZ
   return zonedTimeToUtc_(dateOnly.getFullYear(), dateOnly.getMonth(), dateOnly.getDate(), hour, minute, timeZone, formatInZone);
 }
 
+/**
+ * The due time for one slot, never earlier than a few minutes from `now`.
+ *
+ * Slots are laid across the whole 09:00-17:00 window. A campaign launched at 15:14 used to get slots from 10:02, all in the past: the
+ * "more than an hour late" alert fired the moment it was scheduled, and every row was handed over at once on the next poll, so the
+ * "jittered, spread out" sending became one burst. Today's slots are now squeezed, in the same order, into what is left of today's
+ * window; if almost none is left, the slot moves to the next business day. A slot on a day that has not started is left alone.
+ */
+function dueAtNotInPast_(sendDate, minuteOffset, windowMinutes, timeZone, now) {
+  const at = function (minutes) { return dueAtUtcForSlot_(sendDate, SEND_WINDOW.startHour, minutes, timeZone, formatInZoneViaUtilities_); };
+  const due = at(minuteOffset);
+  const dayStart = at(0).getTime();
+  const dayEnd = at(windowMinutes).getTime();
+  const earliest = now.getTime() + 3 * 60000;
+  if (earliest <= dayStart) return due; // the window has not opened yet on this day
+  if (earliest >= dayEnd - 15 * 60000) {  // today is (nearly) over
+    return dueAtUtcForSlot_(businessDayOffset_(sendDate, 1), SEND_WINDOW.startHour, minuteOffset, timeZone, formatInZoneViaUtilities_);
+  }
+  return new Date(earliest + ((due.getTime() - dayStart) / (dayEnd - dayStart)) * (dayEnd - earliest));
+}
 /** Production formatInZone implementation — lives here so admin/Schedule.gs just passes it through. */
 function formatInZoneViaUtilities_(date, timeZone) {
   return Utilities.formatDate(date, timeZone, "yyyy-MM-dd'T'HH:mm:ss");
