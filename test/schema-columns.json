@@ -1,0 +1,20 @@
+{
+  "Senders": ["email","display_name","status","ramp_start_date","daily_cap_override","timezone","agent_version","last_heartbeat","secret_hash","consent_recorded_at","capabilities","sends_expire_at","sends_granted_by"],
+  "Campaigns": ["id","name","status","subject","preheader","body_source","sender_pool","tz_mode","send_window","interval_minutes","created_by","created_at","exec_approved_by","exec_approved_at","seed_passed_at","canary_released_at","projected_completion","track_opens","track_clicks","request_ref","auto_mode","auto_started_by","auto_started_at","seed_run_tag","canary_launched_at","auto_note","list_id","approval_policy","followup_of","followup_segment","reply_check_by","reply_check_at","reply_check_note","skip_checks","preflight_overrides","attachment_name","attachment_bytes"],
+  "Recipients": ["id","campaign_id","email","first_name","last_name","company","title","recipient_tz","custom","assigned_sender","status","status_reason","verify_status","meeting_at"],
+  "Queue": ["id","campaign_id","recipient_id","sender_email","due_at_utc","status","attempts","idempotency_key","sent_message_id","sent_at","error","tracking_id"],
+  "Signals": ["ts","sender_email","kind","gmail_message_id","in_reply_to","from_header","matched_recipient_id"],
+  "Suppression": ["email","reason","source","added_at"],
+  "Events": ["ts","actor","type","campaign_id","recipient_id","sender_email","detail"],
+  "Health": ["date","sender_email","sent","bounced","replied","unsubscribed","bounce_rate","complaint_rate"],
+  "Control": ["key","value","updated_at","updated_by"],
+  "AccessGrants": ["email","display_name","granted_by","granted_at","expires_at","revoked","note","role"],
+  "Incidents": ["ts","severity","detector","summary","detail","notified"],
+  "Delegations": ["id","claim_token","requested_by","delegator_email","days_requested","reason","status","created_at","days_approved","approval_mode","decided_at","revoked_by","revoked_at"],
+  "Tracking": ["ts","kind","campaign_id","recipient_id","sender_email","url","user_agent","machine_suspected"],
+  "CampaignApprovals": ["campaign_id","sender_email","decision","decided_at","decided_by"],
+  "Issues": ["id","kind","subject_key","campaign_id","sender_email","people","severity","state","summary","detail","opened_at","last_seen_at","resolved_at","resolved_by","assigned_to","due_date","requester_email","notified","note"],
+  "Lists": ["id","name","created_by","created_at","member_count","source_file","status","followup_of","followup_segment","reply_check_by","reply_check_at","reply_check_note"],
+  "ListMembers": ["list_id","email","first_name","last_name","company","title","recipient_tz","custom","verify_status","member_id"],
+  "Attachments": ["id","campaign_id","name","mime_type","size_bytes","seq","chunk","uploaded_by","uploaded_at"]
+}

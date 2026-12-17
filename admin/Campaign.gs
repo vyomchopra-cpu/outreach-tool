@@ -44,6 +44,15 @@ function normalizeInterval_(value) {
   return n;
 }
 
+/** The sending hours an admin chose for one campaign, as stored text. Nothing chosen means the standard hours. */
+function normalizeSendWindow_(value) {
+  const standard = SEND_WINDOW.startHour + ':00-' + SEND_WINDOW.endHour + ':00';
+  if (value === '' || value === null || value === undefined) return standard;
+  const text = sendWindowText_(value);
+  if (!text) throw new Error('Sending hours must be whole hours on one day, with the end after the start (for example 9 to 17)');
+  return text;
+}
+
 /** A checkbox value from the page → a real boolean, falling back when the page did not send one. */
 function trackingFlag_(value, fallback) {
   if (value === undefined || value === null || value === '') return fallback === true || String(fallback).toLowerCase() === 'true';
@@ -73,7 +82,8 @@ function createCampaign_(input, admin) {
     body_source: input.bodySource,
     sender_pool: (input.senderPool || []).join(','),
     tz_mode: input.tzMode === 'recipient' ? 'recipient' : 'sender',
-    send_window: (SEND_WINDOW.startHour + ':00-' + SEND_WINDOW.endHour + ':00'),
+    // custom hours are an admin's call, like the interval and skipping the checks
+    send_window: normalizeSendWindow_(roleOf_(admin) === 'admin' ? input.sendWindow : ''),
     interval_minutes: normalizeInterval_(input.intervalMinutes),
     track_opens: trackingFlag_(input.trackOpens, TRACK_OPENS),
     track_clicks: trackingFlag_(input.trackClicks, TRACK_CLICKS),
@@ -110,6 +120,7 @@ function saveCampaignDraft(campaignId, input) {
     sender_pool: (input.senderPool || []).join(','),
     tz_mode: input.tzMode === 'recipient' ? 'recipient' : 'sender',
     interval_minutes: normalizeInterval_(input.intervalMinutes),
+    send_window: input.sendWindow ? normalizeSendWindow_(input.sendWindow) : (existing.send_window || normalizeSendWindow_('')),
     track_opens: trackingFlag_(input.trackOpens, existing.track_opens === '' ? TRACK_OPENS : existing.track_opens),
     track_clicks: trackingFlag_(input.trackClicks, existing.track_clicks === '' ? TRACK_CLICKS : existing.track_clicks),
     // Editing invalidates any prior seed pass — must re-seed before launch —

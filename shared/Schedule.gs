@@ -137,15 +137,16 @@ function dueAtUtcForSlot_(dateOnly, startHour, minuteOffset, timeZone, formatInZ
  * "jittered, spread out" sending became one burst. Today's slots are now squeezed, in the same order, into what is left of today's
  * window; if almost none is left, the slot moves to the next business day. A slot on a day that has not started is left alone.
  */
-function dueAtNotInPast_(sendDate, minuteOffset, windowMinutes, timeZone, now) {
-  const at = function (minutes) { return dueAtUtcForSlot_(sendDate, SEND_WINDOW.startHour, minutes, timeZone, formatInZoneViaUtilities_); };
+function dueAtNotInPast_(sendDate, minuteOffset, windowMinutes, timeZone, now, startHour) {
+  const start = startHour === undefined || startHour === null ? SEND_WINDOW.startHour : startHour;
+  const at = function (minutes) { return dueAtUtcForSlot_(sendDate, start, minutes, timeZone, formatInZoneViaUtilities_); };
   const due = at(minuteOffset);
   const dayStart = at(0).getTime();
   const dayEnd = at(windowMinutes).getTime();
   const earliest = now.getTime() + 3 * 60000;
   if (earliest <= dayStart) return due; // the window has not opened yet on this day
   if (earliest >= dayEnd - 15 * 60000) {  // today is (nearly) over
-    return dueAtUtcForSlot_(businessDayOffset_(sendDate, 1), SEND_WINDOW.startHour, minuteOffset, timeZone, formatInZoneViaUtilities_);
+    return dueAtUtcForSlot_(businessDayOffset_(sendDate, 1), start, minuteOffset, timeZone, formatInZoneViaUtilities_);
   }
   return new Date(earliest + ((due.getTime() - dayStart) / (dayEnd - dayStart)) * (dayEnd - earliest));
 }
@@ -199,4 +200,35 @@ function localHour_(now, timeZone, formatInZone) {
 function isWithinSendWindow_(now, timeZone, sendWindow, formatInZone) {
   const hour = localHour_(now, timeZone, formatInZone);
   return hour >= sendWindow.startHour && hour < sendWindow.endHour;
+}
+
+/**
+ * A campaign's own sending hours, from Campaigns.send_window ("9:00-17:00"). An admin can set them per campaign;
+ * anything blank or unreadable means the standard hours. Whole hours only, the end after the start, inside one day.
+ */
+function campaignSendWindow_(campaign) {
+  const m = /^(\d{1,2}):00-(\d{1,2}):00$/.exec(String((campaign && campaign.send_window) || '').trim());
+  if (m) {
+    const start = parseInt(m[1], 10);
+    const end = parseInt(m[2], 10);
+    if (start >= 0 && end <= 24 && start < end) return { startHour: start, endHour: end };
+  }
+  return { startHour: SEND_WINDOW.startHour, endHour: SEND_WINDOW.endHour };
+}
+
+/** { startHour, endHour } from the page -> the text kept in Campaigns.send_window; '' when it is not a usable pair. */
+function sendWindowText_(value) {
+  if (!value || typeof value !== 'object') return '';
+  const start = Number(value.startHour);
+  const end = Number(value.endHour);
+  if (Math.floor(start) !== start || Math.floor(end) !== end || start < 0 || end > 24 || start >= end) return '';
+  return start + ':00-' + end + ':00';
+}
+
+/**
+ * True once today's sending hours are (all but) over in that time zone. Scheduling then starts from the next working
+ * day. Without this, today's share and tomorrow's share were both placed on tomorrow: twice the daily number on one day.
+ */
+function sendingOverForToday_(now, timeZone, sendWindow, formatInZone) {
+  return localMinutes_(now, timeZone, formatInZone) >= sendWindow.endHour * 60 - 15;
 }

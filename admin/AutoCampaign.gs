@@ -140,8 +140,8 @@ function assertMemberMaySend_(actor, pool, input) {
     throw new Error('You already have ' + running + ' campaigns running. Wait for one to finish (or stop it) before starting another.');
   }
   // Skipping the test email and the first-five check is an admin's call: a member's campaign always gets both.
-  // So is waiving a content rule (the opt-out line, the one-link limit).
-  return Object.assign({}, input, { intervalMinutes: '', tzMode: 'sender', skipChecks: false, preflightOverrides: [] });
+  // So is waiving a content rule (the opt-out line, the one-link limit), and so are a campaign's own sending hours and pace.
+  return Object.assign({}, input, { intervalMinutes: '', sendWindow: '', tzMode: 'sender', skipChecks: false, preflightOverrides: [] });
 }
 
 // ───────────────────────────── start ─────────────────────────────

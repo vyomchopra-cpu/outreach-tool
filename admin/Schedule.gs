@@ -35,7 +35,8 @@ function planForSender_(campaign, senderEmail, recipients, queuedForCampaign) {
       + (state.exists ? '' : ' — see docs/BUILD_ORDER.md Stage 4'));
   }
   const alreadyQueued = queuedForCampaign.filter(function (q) { return q.sender_email === senderEmail; }).length;
-  const windowMinutes = (SEND_WINDOW.endHour - SEND_WINDOW.startHour) * 60;
+  const win = campaignSendWindow_(campaign); // this campaign's own sending hours
+  const windowMinutes = (win.endHour - win.startHour) * 60;
   const interval = campaign.interval_minutes ? Number(campaign.interval_minutes) : null;
   const capLookup = makeCapLookup_(senderRow, interval, windowMinutes);
   /**
@@ -46,25 +47,30 @@ function planForSender_(campaign, senderEmail, recipients, queuedForCampaign) {
   const anchorFor_ = function (dayOffset, timeZone) {
     if (!interval || dayOffset > 0) return 0;
     const nowLocal = localMinutes_(new Date(), timeZone, formatInZoneViaUtilities_);
-    return Math.max(0, nowLocal - SEND_WINDOW.startHour * 60);
+    return Math.max(0, nowLocal - win.startHour * 60);
   };
   const queueRows = [];
   let lastDue = null;
   recipients.forEach(function (recipient, idx) {
     const globalIndex = alreadyQueued + idx;
     const slot = scheduleSlotForIndex_(globalIndex, capLookup);
-    const sendDate = businessDayOffset_(new Date(), slot.dayOffset);
     const timeZone = campaign.tz_mode === 'recipient' ? recipient.recipient_tz : senderRow.timezone;
     if (!timeZone) {
       throw new Error('No timezone available for recipient ' + recipient.email + ' (tz_mode=' + campaign.tz_mode + ')');
     }
+    // Launched on a working day after its sending hours have ended: day one is the next working day, not a second
+    // helping on top of it.
+    const today = new Date();
+    const late = isBusinessDay_(today) && sendingOverForToday_(today, timeZone, win, formatInZoneViaUtilities_) ? 1 : 0;
+    const dayOffset = slot.dayOffset + late;
+    const sendDate = businessDayOffset_(today, dayOffset);
     const minuteOffset = interval
-      ? fixedIntervalMinutes_(slot.slotIndex, interval, anchorFor_(slot.dayOffset, timeZone))
+      ? fixedIntervalMinutes_(slot.slotIndex, interval, anchorFor_(dayOffset, timeZone))
       : jitteredSlotMinutes_(slot.slotIndex, windowMinutes, slot.capThatDay, 0.4);
     // A fixed interval already anchors on "now" above; the spread-out default must not schedule into the past either.
     const dueAt = interval
-      ? dueAtUtcForSlot_(sendDate, SEND_WINDOW.startHour, minuteOffset, timeZone, formatInZoneViaUtilities_)
-      : dueAtNotInPast_(sendDate, minuteOffset, windowMinutes, timeZone, new Date());
+      ? dueAtUtcForSlot_(sendDate, win.startHour, minuteOffset, timeZone, formatInZoneViaUtilities_)
+      : dueAtNotInPast_(sendDate, minuteOffset, windowMinutes, timeZone, new Date(), win.startHour);
     queueRows.push({
       id: recipient.id + '-q',
       campaign_id: campaign.id,

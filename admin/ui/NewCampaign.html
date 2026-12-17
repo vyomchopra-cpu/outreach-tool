@@ -41,17 +41,24 @@
     // ── the draft ──
     function fresh() {
       return { step: 0, name: '', requestRef: '', requests: null, lists: null, senders: null, listId: '', summary: null, pool: [], estimate: null,
-        subject: '', preheader: '', body: '', htmlMode: false, tz: 'sender', interval: '', trackOpens: true, trackClicks: false, skipChecks: false, attachment: null, overrides: [],
+        subject: '', preheader: '', body: '', htmlMode: false, tz: 'sender', interval: '', winStart: 9, winEnd: 17, trackOpens: true, trackClicks: false, skipChecks: false, attachment: null, overrides: [],
         review: null, sent: null, busy: false, preferred: '', links: null };
     }
     let S = fresh();
     const msg = function (t, cls) { const m = $('ncMsg'); m.textContent = t || ''; m.className = 'msg ' + (cls || ''); };
     const who = function (e) { return String(e || '').split('@')[0]; };
 
+    const customHours = function () { return S.winStart !== 9 || S.winEnd !== 17; };
+    const hh = function (h) { return (h < 10 ? '0' : '') + h + ':00'; };
+    const hourOptions = function (from, to, chosen) {
+      let o = ''; for (let h = from; h <= to; h++) o += '<option value="' + h + '"' + (h === chosen ? ' selected' : '') + '>' + hh(h) + '</option>'; return o;
+    };
+
     // forReview: the Checks step only needs to know a file is there (name and size), not the file itself.
     function input(forReview) {
       return { name: S.name, subject: S.subject, preheader: S.preheader, bodySource: S.body, bodyMode: S.htmlMode ? 'html' : 'simple',
         senderPool: S.pool, listId: S.listId, tzMode: S.tz, intervalMinutes: S.interval ? Number(S.interval) : undefined,
+        sendWindow: customHours() ? { startHour: S.winStart, endHour: S.winEnd } : undefined,
         trackOpens: S.trackOpens, trackClicks: S.trackClicks, skipChecks: S.skipChecks, requestRef: S.requestRef, preflightOverrides: S.overrides,
         attachment: !S.attachment ? null : forReview ? { name: S.attachment.name, sizeBytes: S.attachment.sizeBytes }
           : { name: S.attachment.name, base64: S.attachment.base64 } };
@@ -64,6 +71,8 @@
       const ta = $('ncHtml'); if (ta) S.body = ta.value;
       const tz = $('ncTz'); if (tz) S.tz = tz.value;
       const iv = $('ncGap'); if (iv) S.interval = iv.value.trim();
+      const wf = $('ncWinFrom'); if (wf) S.winStart = Number(wf.value);
+      const wt = $('ncWinTo'); if (wt) S.winEnd = Math.max(Number(wt.value), S.winStart + 1); // the end is always after the start
       const to = $('ncOpens'); if (to) S.trackOpens = to.checked;
       const tc = $('ncClicks'); if (tc) S.trackClicks = tc.checked;
       const sk = $('ncSkip'); if (sk) S.skipChecks = sk.checked;
@@ -326,9 +335,14 @@
         + '<details style="margin-top:14px" id="ncAdv"><summary class="linkish" style="list-style:none">Advanced</summary><div class="surface" style="background:var(--panel);border:1px solid var(--line)">'
         + '<label><input type="checkbox" id="ncHtmlMode"' + (S.htmlMode ? ' checked' : '') + '> Write it as HTML instead <span class="hint">for designed emails exported from another tool</span></label>'
         + '<div id="ncHtmlBox" style="display:none;margin-top:8px"><label>Or upload an .html file</label><input type="file" id="ncHtmlFile" accept=".html,.htm,text/html"><div id="ncHtmlMsg" class="msg"></div></div>'
-        + '<div class="cols" style="gap:14px;margin-top:12px"><div><label>Send times follow</label><select id="ncTz"><option value="sender"' + (S.tz === 'sender' ? ' selected' : '') + '>The sender\'s 9–5</option>'
-        + '<option value="recipient"' + (S.tz === 'recipient' ? ' selected' : '') + '>The recipient\'s 9–5</option></select></div>'
+        + '<div class="cols" style="gap:14px;margin-top:12px"><div><label>Send times follow</label><select id="ncTz"><option value="sender"' + (S.tz === 'sender' ? ' selected' : '') + '>The sender\'s clock</option>'
+        + '<option value="recipient"' + (S.tz === 'recipient' ? ' selected' : '') + '>The recipient\'s clock</option></select></div>'
         + '<div><label>Minutes between emails</label><input type="number" id="ncGap" style="width:100%" min="1" placeholder="automatic" value="' + esc(S.interval) + '"></div></div>'
+        + '<div class="cols" style="gap:14px;margin-top:12px"><div><label>Send from</label><select id="ncWinFrom">' + hourOptions(0, 23, S.winStart) + '</select></div>'
+        + '<div><label>Until</label><select id="ncWinTo">' + hourOptions(1, 24, S.winEnd) + '</select></div></div>'
+        + '<div class="hint" style="margin-top:6px">Admins only. Hours are on working days, by the clock chosen above. One email goes out at a time, never a batch: '
+        + 'leave the minutes blank and they are spread over the hours, at least 4 minutes apart; type a number (1 or more) and each sender sends one every that many minutes. '
+        + 'The sender\'s daily limit still applies.</div>'
         + '<label style="margin-top:10px"><input type="checkbox" id="ncOpens"' + (S.trackOpens ? ' checked' : '') + '> Count opens <span class="hint">needed for open rate</span></label>'
         + '<label><input type="checkbox" id="ncClicks"' + (S.trackClicks ? ' checked' : '') + '> Count link clicks <span class="hint">off by default — rewritten links can hurt inbox placement</span></label>'
         + '<label><input type="checkbox" id="ncSkip"' + (S.skipChecks ? ' checked' : '') + '> Skip the test email and the first-5 check <span class="hint">admins only — everyone is scheduled as soon as the senders approve; for internal tests or a list you trust</span></label>'
@@ -363,7 +377,7 @@
       $('ncDesk').onclick = function () { $('ncPrev').style.width = '100%'; };
       $('ncPhone').onclick = function () { $('ncPrev').style.width = '375px'; };
       $('ncSubject').onblur = $('ncPre').onblur = preview;
-      if (S.htmlMode || S.interval || S.tz !== 'sender' || !S.trackOpens || S.trackClicks || S.skipChecks) $('ncAdv').open = true;
+      if (S.htmlMode || S.interval || customHours() || S.tz !== 'sender' || !S.trackOpens || S.trackClicks || S.skipChecks) $('ncAdv').open = true;
       preview();
     }
     function drawEditor() {
@@ -449,11 +463,12 @@
         + '<div style="margin-top:8px;line-height:1.8">To <strong>' + ui.num(s.sendable || 0) + ' people</strong> from <strong>' + esc(S.pool.map(who).join(', ')) + '</strong><br>'
         + (e ? 'About <strong>' + ui.plural(e.businessDays, 'working day') + '</strong>, finishing around <strong>' + esc(ui.day(e.finishesOn)) + '</strong><br>' : '')
         + 'Subject: ' + esc(S.subject)
+        + (customHours() || S.interval ? '<br>Sending: <strong>' + hh(S.winStart) + '–' + hh(S.winEnd) + '</strong> on weekdays' + (S.interval ? ', one email every <strong>' + esc(S.interval) + ' min</strong> per sender' : '') : '')
         + (S.attachment ? '<br>Attached: <strong>' + esc(S.attachment.name) + '</strong> (' + esc(attachSize(S.attachment.sizeBytes)) + ')' : '') + '</div></div>'
         + '<div class="sec-title">What happens when you press Send</div>'
         + '<div class="surface" style="background:var(--panel);border:1px solid var(--line);margin-top:6px;line-height:1.8"><ol style="margin:0;padding-left:20px">'
         + '<li>Each sender is asked to read and approve it (you, if you\'re the sender).</li><li>A test email goes out to our own inboxes first.</li>'
-        + '<li>A few emails go to real people, and we check how they landed.</li><li>If the first ones look fine, the rest are scheduled, 9–5 India time on weekdays.</li></ol></div>'
+        + '<li>A few emails go to real people, and we check how they landed.</li><li>If the first ones look fine, the rest are scheduled, ' + hh(S.winStart) + '–' + hh(S.winEnd) + ' on weekdays.</li></ol></div>'
         + '<div style="margin-top:18px"><button id="ncGo" style="font-size:15px;padding:11px 28px">Send for approval</button><span id="ncGoMsg" class="msg" style="margin-left:12px"></span></div>';
       $('ncGo').onclick = function () {
         if (ui.sampleGuard()) return;
