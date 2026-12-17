@@ -152,7 +152,7 @@ Daily rollup driven by a nightly trigger, plus manual Postmaster entry.
 |---|---|
 | `date`, `sender_email` | |
 | `sent`, `bounced`, `replied`, `unsubscribed` | |
-| `bounce_rate` | **Mixed semantics, a known wart:** `sent`/`bounced` above are per day but this is the 7-day figure. The sender's bounces over the last 7 days (since the last resume) as a % of their sends in that time. Above 3% — with at least 2 bounces and 10 sends — pauses that sender (`Senders.status = paused`; reason in `Control` key `sender_paused:<email>`). |
+| `bounce_rate` | That day's `bounced` as a % of that day's `sent`, for display only. The pause rule does not use this row: it counts a sender's bounces over the last 7 days (since the last resume) against their sends in that time; 2+ bounces, 10+ sends and over 3% sets `Senders.status = paused` (reason in `Control` key `sender_paused:<email>`, resume time in `bounce_baseline:<email>`). |
 | `complaint_rate` | Entered from Google Postmaster Tools; auto-halt above 0.1% |
 
 ## `AccessGrants`

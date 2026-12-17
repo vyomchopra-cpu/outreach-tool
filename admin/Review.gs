@@ -107,15 +107,7 @@ function reviewDraft_(input, actor, now, role) {
       const capLines = estimate.perSender.map(function (p) { return p.email.split('@')[0] + ': ' + p.people + ' (' + p.businessDays + ' day' + (p.businessDays === 1 ? '' : 's') + ')'; });
       add('schedule', 'ok', 'Takes about ' + estimate.businessDays + ' working day' + (estimate.businessDays === 1 ? '' : 's') + ', finishing around ' + estimate.finishesOn
         + ' (each sender can send 10–20 a day while their account warms up) — ' + capLines.join(' · '));
-      // The days a sender approved are a hard stop: after them nothing goes out, whatever is still queued.
-      estimate.perSender.forEach(function (p) {
-        const row = rows[p.email];
-        if (!row || !row.sends_expire_at || p.businessDays === 0) return;
-        const theirFinish = businessDayOffset_(now, Math.max(0, p.businessDays - 1));
-        if (theirFinish <= new Date(row.sends_expire_at)) return;
-        add('window:' + p.email, 'warn', ((row.display_name || p.email.split('@')[0]) + '\'s approval ends ' + localDate_(new Date(row.sends_expire_at)))
-          + ' but their ' + p.people + ' people would take until ' + localDate_(theirFinish) + '. Whoever is left when it ends is not emailed until they approve more days.');
-      });
+      approvalWindowChecks_(estimate, rows, now).forEach(function (c) { add(c.id, c.level, c.text); });
     }
   }
 
@@ -126,4 +118,23 @@ function reviewDraft_(input, actor, now, role) {
     + FOLLOWUP_MIN_DAYS + '+ days apart, only to people who haven\'t replied as far as we can tell');
 
   return { ok: !checks.some(function (c) { return c.level === 'block'; }), checks: checks, estimate: estimate, people: people };
+}
+
+/**
+ * The days a sender approved are a hard stop: after them nothing goes out, whatever is still queued. One warning per sender whose
+ * share of this list would run past their approval. Never blocks — part of a list going out is a choice someone may make.
+ */
+function approvalWindowChecks_(estimate, sendersByEmail, now) {
+  const out = [];
+  estimate.perSender.forEach(function (p) {
+    const row = sendersByEmail[p.email];
+    if (!row || !row.sends_expire_at || p.businessDays === 0) return;
+    const theirFinish = businessDayOffset_(now, Math.max(0, p.businessDays - 1));
+    if (theirFinish <= new Date(row.sends_expire_at)) return;
+    out.push({ id: 'window:' + p.email, level: 'warn',
+      text: (row.display_name || p.email.split('@')[0]) + '\'s approval ends ' + localDate_(new Date(row.sends_expire_at))
+        + ' but their ' + p.people + ' people would take until ' + localDate_(theirFinish)
+        + '. Whoever is left when it ends is not emailed until they approve more days.' });
+  });
+  return out;
 }

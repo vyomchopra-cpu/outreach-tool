@@ -12,7 +12,8 @@ function senderState_(row, now) {
   const at = now || new Date();
   if (!row) {
     return { exists: false, active: false, expired: false, canSend: false, stale: true,
-             daysLeft: null, permanent: false, expiresAt: null, reason: 'no Senders row (sender has not onboarded)' };
+             daysLeft: null, permanent: false, expiresAt: null, reason: 'no Senders row (sender has not onboarded)',
+             allowed: false, agentStatus: 'revoked' };
   }
   const expiresAt = row.sends_expire_at ? new Date(row.sends_expire_at) : null;
   const expired = !!expiresAt && expiresAt <= at;
@@ -33,6 +34,9 @@ function senderState_(row, now) {
     active: active,
     expired: expired,
     allowed: allowed,
+    // What the sending app is told on each heartbeat. 'expired' and 'revoked' are derived, never stored: a lapsing window or a closed
+    // door must reach the agent the moment it applies, not on whatever cadence something rewrites a status column.
+    agentStatus: !allowed ? 'revoked' : (expired ? 'expired' : row.status),
     canSend: active && !expired && allowed,
     stale: !lastBeat || (at - lastBeat) > staleMs,
     expiresAt: expiresAt,

@@ -193,8 +193,14 @@ check('time-boxed sending access is admin-controlled, never self-declared by the
   if (!sig) throw new Error('registerSender not found');
   if (/days|expir/i.test(sig[1]))
     throw new Error('registerSender\'s parameter list appears to accept a self-declared expiry — gateway/ is ANYONE_ANONYMOUS, so that would let anyone grant themselves an arbitrary sending window. Params: ' + sig[1]);
-  if (!/pollDueJobs[\s\S]*?senderSendingExpired_/.test(src)) throw new Error('pollDueJobs does not check sending expiry — a lapsed grant would keep sending');
-  if (!/heartbeat[\s\S]*?senderSendingExpired_/.test(src)) throw new Error('heartbeat does not derive expired status for the agent to see');
+  // behaviour, not wording: a lapsed grant gets no work and is told so
+  const gw = createFakeApps({ project: 'gateway' }); gw.bootstrap();
+  const hash = gw.call('sha256Hex_', 'k');
+  const row = (email, extra) => ({ email, display_name: 'x', status: 'active', secret_hash: hash, timezone: 'Asia/Kolkata', ramp_start_date: new Date(Date.now() - 30 * 864e5), last_heartbeat: new Date(), sends_expire_at: '', ...extra });
+  gw.insert('Senders', [row('lapsed@moveinsync.com', { sends_expire_at: new Date(Date.now() - 3600e3) }), row('live@moveinsync.com', { sends_expire_at: new Date(Date.now() + 864e5) })]);
+  if (gw.call('heartbeat', 'lapsed@moveinsync.com', 'k', 'v', {}).status !== 'expired') throw new Error('heartbeat does not derive expired status for the agent to see');
+  if (gw.call('heartbeat', 'live@moveinsync.com', 'k', 'v', {}).status !== 'active') throw new Error('a sender inside its window is not told it is active');
+  if (gw.call('pollDueJobs', 'lapsed@moveinsync.com', 'k').length !== 0) throw new Error('pollDueJobs hands work to a lapsed grant — it would keep sending');
 });
 
 // ── The delegation invariant ────────────────────────────────────────────
@@ -1814,6 +1820,8 @@ check('issues: a paused sender is shown with a Resume fix, an admin can resume i
   app.insert('Control', [{ key: 'sender_paused:asha@moveinsync.com', value: '3 of the last 40 emails bounced (7.5%, limit 3%)', updated_at: now, updated_by: 'system:bounce-rate-breach' }]);
   app.insert('Campaigns', [w.camp('c1')]);
   app.insert('Queue', [...w.queued('c1', 'asha@moveinsync.com', 4, w.hoursAgo(1)), ...w.queued('c1', 'old@moveinsync.com', 3, w.hoursAgo(24 * 40))]);
+  // the same bounces also sit in today's Health row; they must not raise a second, separate alert
+  app.insert('Health', [{ date: new Date().toISOString().slice(0, 10), sender_email: 'asha@moveinsync.com', sent: 40, bounced: 3, replied: 0, unsubscribed: 0, bounce_rate: 7.5, complaint_rate: 0 }]);
   app.call('runIssueCheck_', now);
   const keys = app.rows('Issues').map((i) => i.subject_key).sort().join();
   if (keys !== 'sender_paused:asha@moveinsync.com') throw new Error('expected only the paused sender, got ' + keys);
@@ -2694,10 +2702,10 @@ check('every permission the sender app asks Google for is explained in plain wor
 check('outside test access is closed: no account outside the company domain can take part, and a leftover row for one cannot send', () => {
   // To reopen it on purpose for a test, change these three together and revert after (see shared/Config.gs): the list, the
   // manifest access, and this check.
-  const cfg = readFileSync('shared/Config.gs', 'utf8');
-  if (!/const EXTERNAL_TEST_DELEGATORS = \[\s*\];/.test(cfg)) throw new Error('EXTERNAL_TEST_DELEGATORS is not empty — an account outside the domain can approve sending');
-  const seeds = cfg.match(/const SEED_MAILBOXES = \[([\s\S]*?)\];/)[1].split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
-  const outside = (seeds.match(/'[^']+@[^']+'/g) || []).filter((a) => !/@moveinsync\.com'/.test(a));
+  const cfg = vm.createContext({});
+  vm.runInContext(readFileSync('shared/Config.gs', 'utf8') + '\n__cfg = { external: EXTERNAL_TEST_DELEGATORS, seeds: SEED_MAILBOXES };', cfg);
+  if (cfg.__cfg.external.length) throw new Error('EXTERNAL_TEST_DELEGATORS is not empty — an account outside the domain can approve sending: ' + cfg.__cfg.external.join(', '));
+  const outside = cfg.__cfg.seeds.filter((a) => !/@moveinsync\.com$/.test(a));
   if (outside.length) throw new Error('a seed mailbox is outside the company domain: ' + outside.join(', '));
   const manifest = JSON.parse(readFileSync('agent/appsscript.json', 'utf8'));
   if (manifest.webapp.access !== 'DOMAIN') throw new Error('the sender app is open to ' + manifest.webapp.access + ', not just the company domain');
@@ -2825,6 +2833,14 @@ check('bounces: a bounced address is on the never-email list, and a person must 
     status: 'sent', sent_at: new Date(Date.now() + 1000), sent_message_id: '<n' + i + '@x>' })));
   w.signal('bounce', 7);
   if (w.status('a@moveinsync.com') !== 'paused') throw new Error('it was not paused again after enough new bounces');
+});
+check('a reply or bounce writes the suppression FIRST, so a failure part-way still leaves the person protected', () => {
+  const w = bounceWorld_();
+  w.gw.eval("var __realUpdateRow = updateRow_; updateRow_ = function (tab, key, patch) { if (tab === 'Recipients') throw new Error('sheet write failed'); return __realUpdateRow(tab, key, patch); };");
+  ['reply', 'bounce'].forEach((kind, n) => {
+    try { w.signal(kind, 5 + n); } catch (e) { /* the failure is the point */ }
+    if (!w.gw.rows('Suppression').some((s) => s.email === 'p' + (5 + n) + '@example.com')) throw new Error('a failed write after a ' + kind + ' left the person mailable');
+  });
 });
 check('a reply holds that person out of every later campaign (the agent cannot read a reply, so it cannot tell "stop" from "interested")', () => {
   const w = bounceWorld_();

@@ -15,6 +15,11 @@ function mimeHeaderValue_(text) {
   return String(text == null ? '' : text).replace(/[\r\n\u2028\u2029\u0085\u000b\u000c]+/g, ' ').trim();
 }
 
+/** One header line. Every header is built here, so a new one cannot forget to flatten its value. */
+function mimeHeader_(name, value) {
+  return name + ': ' + mimeHeaderValue_(value);
+}
+
 function mimeEncodeHeaderWord_(text, base64Fn) {
   // RFC 2047 — needed for any non-ASCII subject (e.g. a prospect's name with diacritics).
   if (/^[\x00-\x7F]*$/.test(text)) return text;
@@ -27,12 +32,12 @@ function mimeEncodeHeaderWord_(text, base64Fn) {
  */
 function buildMimeMessage_(opts, base64Fn, uuidFn) {
   const boundary = 'mis_outreach_' + uuidFn().replace(/-/g, '');
-  const subjectHeader = mimeEncodeHeaderWord_(mimeHeaderValue_(opts.subject), base64Fn);
+  const subject = mimeEncodeHeaderWord_(mimeHeaderValue_(opts.subject), base64Fn);
   const lines = [
-    'From: "' + mimeHeaderValue_(opts.fromDisplayName).replace(/"/g, '') + '" <' + mimeHeaderValue_(opts.fromEmail) + '>',
-    'To: ' + mimeHeaderValue_(opts.toEmail),
-    'Reply-To: ' + mimeHeaderValue_(opts.replyTo),
-    'Subject: ' + subjectHeader,
+    mimeHeader_('From', '"' + String(opts.fromDisplayName).replace(/"/g, '') + '" <' + opts.fromEmail + '>'),
+    mimeHeader_('To', opts.toEmail),
+    mimeHeader_('Reply-To', opts.replyTo),
+    mimeHeader_('Subject', subject),
     'MIME-Version: 1.0',
     'Content-Type: multipart/alternative; boundary="' + boundary + '"',
     '',

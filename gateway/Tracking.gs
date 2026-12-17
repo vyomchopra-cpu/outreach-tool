@@ -107,37 +107,46 @@ function handleTrackingPixel_(e) {
  * javascript: and data:, which some clients would execute.
  */
 function handleTrackedLink_(e) {
-  const target = String(e.parameter.u || '');
-  const web = /^https?:\/\//i.test(target);
-  // Redirect only when the id is a real send AND the address is one that campaign's own email links to. Without both,
-  // this is an open redirect on a Google-owned domain: anyone could mint a script.google.com link that forwards to a site
-  // of their choosing. If the Sheet cannot be read at all we cannot check, and a dead link in mail sent under a person's
-  // name is worse than the narrow risk, so only that failure falls back to redirecting (and records nothing).
-  let allowed = false;
-  let row = null;
-  try {
-    row = queueRowForTrackingId_(e.parameter.ln);
-    allowed = web && !!row && trackedTargetBelongsTo_(row, target);
-  } catch (err) {
-    console.error('[tracking] link lookup: ' + err.message);
-    allowed = web && !/[\\\s\u0000-\u001f]/.test(target);
-    row = null;
+  const link = resolveTrackedLink_(e);
+  if (link.allowed && link.row) {
+    try { recordTrackingEvent_('click', link.row, String(e.parameter.u), e.parameter.ua || ''); } catch (err) { console.error('[tracking] link: ' + err.message); }
   }
-  if (allowed && row) {
-    try { recordTrackingEvent_('click', row, target, e.parameter.ua || ''); } catch (err) { console.error('[tracking] link: ' + err.message); }
-  }
-  if (!allowed) {
+  if (!link.allowed) {
     return HtmlService.createHtmlOutput('<p>That link is not valid.</p>');
   }
   // Apps Script cannot emit a 302, so this is a client-side hop. Kept
   // deliberately minimal and with a visible fallback link, so a client that
   // blocks the redirect still gets the person where they were going.
-  const escaped = target.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const escaped = String(e.parameter.u).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   return HtmlService.createHtmlOutput(
     '<!doctype html><meta http-equiv="refresh" content="0;url=' + escaped + '">'
     + '<p style="font-family:sans-serif">Taking you there… '
     + '<a href="' + escaped + '">continue</a></p>'
   ).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+// A backslash is read as a slash by browsers, and a space or line break can hide a second address, so none of them may appear.
+const UNSAFE_URL_CHARS_RE = /[\\\s\u0000-\u001f]/;
+function isCleanWebUrl_(url) {
+  return /^https?:\/\//i.test(url) && !UNSAFE_URL_CHARS_RE.test(url);
+}
+
+/**
+ * Decides one tracked-link request: { allowed, row }. It forwards only a real send to an address that campaign's own email links
+ * to; without both, this is an open redirect on a Google-owned domain. If the Sheet cannot be read at all we cannot check, and a
+ * dead link in mail sent under a person's name is worse than the narrow risk, so only that failure lets a clean link through
+ * (and records nothing).
+ */
+function resolveTrackedLink_(e) {
+  const target = String(e.parameter.u || '');
+  if (!isCleanWebUrl_(target)) return { allowed: false, row: null };
+  try {
+    const row = queueRowForTrackingId_(e.parameter.ln);
+    return { allowed: !!row && trackedTargetBelongsTo_(row, target), row: row };
+  } catch (err) {
+    console.error('[tracking] link lookup: ' + err.message);
+    return { allowed: true, row: null };
+  }
 }
 
 /** The host of an http(s) address, lower-cased, ignoring any user:pass@ in front of it. '' if it has none. */
@@ -148,11 +157,10 @@ function hostOfUrl_(url) {
 
 /**
  * Is this address one the campaign's own email links to? Compared by host, so a per-person path or query still works.
- * Refuses anything a browser could read differently from this parser (a backslash, whitespace, control characters).
+ * The target must already have passed isCleanWebUrl_, so a browser cannot read it differently from this parser.
  * A campaign whose links are themselves merge tags has no fixed hosts to compare, so only the send itself is checked.
  */
 function trackedTargetBelongsTo_(queueRow, target) {
-  if (/[\\\s\u0000-\u001f]/.test(target)) return false;
   const want = hostOfUrl_(target);
   if (!want) return false;
   const campaign = findRow_('Campaigns', queueRow.campaign_id);

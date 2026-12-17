@@ -32,7 +32,6 @@ function issueFixes_(kind) {
     waiting_approval: [{ id: 'nudge', label: 'Remind them' }, { id: 'assign', label: 'Assign' }],
     campaign_stopped: [{ id: 'assign', label: 'Assign' }],
     kill_switch_on: [{ id: 'goto_kill', label: 'Open the kill switch' }],
-    bounce_rate: [{ id: 'assign', label: 'Assign' }],
     sender_paused: [{ id: 'resume_sender', label: 'Resume sending' }, { id: 'assign', label: 'Assign' }],
     window_lapsed: [{ id: 'assign', label: 'Assign' }],
     unverified_risk: [{ id: 'goto_lists', label: 'Open lists' }, { id: 'assign', label: 'Assign' }],
@@ -124,23 +123,8 @@ function desiredIssues_(now) {
     }
   });
 
-  // A sender the bounce rule paused, or whose approved days ran out while mail was still waiting for them.
-  senders.forEach(function (s) {
-    const waiting = pending.filter(function (q) { return q.sender_email === s.email; }).length;
-    if (s.status === 'paused') {
-      const why = findRow_('Control', 'sender_paused:' + s.email);
-      out.push({ kind: 'sender_paused', key: 'sender_paused:' + s.email, severity: 'critical', senderEmail: s.email, people: Math.max(1, waiting),
-        summary: senderLabel_(s) + ' is paused' + (waiting ? ' — ' + waiting + ' email(s) waiting' : ''),
-        detail: (why && why.value ? why.value : 'Sending was stopped') + '. Nobody else is affected. Look at the addresses that bounced, then resume.' });
-      return;
-    }
-    // A lapse from long ago with old mail still on the books is history, not a problem for today (the "August problem").
-    const lapsedRecently = s.sends_expire_at && (now - new Date(s.sends_expire_at)) < 30 * 864e5;
-    if (s.status === 'revoked' || !waiting || !senderState_(s, now).expired || !lapsedRecently) return;
-    out.push({ kind: 'window_lapsed', key: 'window_lapsed:' + s.email, severity: 'critical', senderEmail: s.email, people: waiting,
-      summary: senderLabel_(s) + '\'s approval has ended — ' + waiting + ' email(s) cannot go out',
-      detail: 'The days ' + senderLabel_(s) + ' approved ended ' + istLabel_(s.sends_expire_at) + '. The rest of their list stays unsent until they approve more days.' });
-  });
+  pausedSenderIssues_(senders, pending).forEach(function (i) { out.push(i); });
+  lapsedWindowIssues_(senders, pending, now).forEach(function (i) { out.push(i); });
 
   // Stopped because something failed (not because a person pressed Stop).
   campaigns.forEach(function (c) {
@@ -160,12 +144,6 @@ function desiredIssues_(now) {
       detail: 'Turned on by ' + (row ? row.updated_by : 'unknown') + (row && row.updated_at ? ' at ' + istLabel_(row.updated_at) : '')
         + (row && /^system:bounce/.test(String(row.updated_by)) ? ' — it switched itself on because bounces went over the limit.' : '.') });
   }
-
-  // Bounces over the halt limit (only observable when the sender can see bounces at all).
-  try {
-    const b = detectBounceRate_();
-    if (b) out.push({ kind: 'bounce_rate', key: 'bounce_rate', severity: 'critical', people: 1, summary: b.summary, detail: b.detail });
-  } catch (e) { /* a detector failing must not hide the others */ }
 
   // Opt-outs: with no reply detection a person has to look. Raised only for senders who are sending.
   const nowMs = now.getTime();
@@ -193,6 +171,34 @@ function desiredIssues_(now) {
     if (v) out.push({ kind: 'unverified_risk', key: 'unverified_risk', severity: 'warn', people: 5, summary: v.summary, detail: v.detail });
   } catch (e) { /* ignore */ }
 
+  return out;
+}
+
+/** A sender the bounce rule paused. One issue per sender, and it is the only alert about those bounces. */
+function pausedSenderIssues_(senders, pending) {
+  return senders.filter(function (s) { return s.status === 'paused'; }).map(function (s) {
+    const waiting = pending.filter(function (q) { return q.sender_email === s.email; }).length;
+    return { kind: 'sender_paused', key: 'sender_paused:' + s.email, severity: 'critical', senderEmail: s.email, people: Math.max(1, waiting),
+      summary: senderLabel_(s) + ' is paused' + (waiting ? ' — ' + waiting + ' email(s) waiting' : ''),
+      detail: (senderPauseReason_(s.email) || 'Sending was stopped') + '. Nobody else is affected. Look at the addresses that bounced, then resume.' };
+  });
+}
+
+/**
+ * A sender whose approved days ended while mail was still waiting for them. A lapse from long ago with old mail still on the books
+ * is history, not a problem for today (the "August problem"), so only the last 30 days count.
+ */
+function lapsedWindowIssues_(senders, pending, now) {
+  const out = [];
+  senders.forEach(function (s) {
+    if (s.status === 'revoked' || s.status === 'paused' || !senderState_(s, now).expired) return;
+    if (!((now - new Date(s.sends_expire_at)) < 30 * 864e5)) return;
+    const waiting = pending.filter(function (q) { return q.sender_email === s.email; }).length;
+    if (!waiting) return;
+    out.push({ kind: 'window_lapsed', key: 'window_lapsed:' + s.email, severity: 'critical', senderEmail: s.email, people: waiting,
+      summary: senderLabel_(s) + '\'s approval has ended — ' + waiting + ' email(s) cannot go out',
+      detail: 'The days ' + senderLabel_(s) + ' approved ended ' + istLabel_(s.sends_expire_at) + '. The rest of their list stays unsent until they approve more days.' });
+  });
   return out;
 }
 

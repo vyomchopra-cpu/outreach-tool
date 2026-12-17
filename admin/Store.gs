@@ -192,6 +192,16 @@ function setKillSwitch_(on, actor) {
  * it is no reason to stop every other person's campaigns. The reason is kept in Control so the console can say why, and
  * only a person puts the sender back (resumeSender_), which also restarts the count of bounces that led here.
  */
+/** Why a sender was paused ('' if it is not). The Control keys for pausing live only in this file. */
+function senderPauseReason_(email) {
+  const row = findRow_('Control', 'sender_paused:' + email);
+  return row && row.value ? String(row.value) : '';
+}
+/** When a person last resumed this sender (ms since epoch, 0 if never); bounces before it no longer count. */
+function bounceBaselineMs_(email) {
+  const row = findRow_('Control', 'bounce_baseline:' + email);
+  return row && row.value ? new Date(row.value).getTime() : 0;
+}
 function pauseSender_(email, reason, actor) {
   const row = findRow_('Senders', email);
   if (!row || row.status !== 'active') return false;

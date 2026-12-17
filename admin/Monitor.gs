@@ -41,21 +41,6 @@ function setupHealthMonitoring_() {
 
 
 
-/** Bounce auto-halt already fires (gateway/AgentApi.gs), but a human still needs to be told, not just the kill switch. */
-function detectBounceRate_() {
-  const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
-  const rows = readRows_('Health', function (h) { return h.date === today; });
-  const worst = rows.filter(function (h) { return h.bounce_rate > GOVERNANCE.bounceRateHaltPct && h.bounced >= GOVERNANCE.bounceMinCount; })
-    .sort(function (a, b) { return b.bounce_rate - a.bounce_rate; })[0];
-  if (!worst) return null;
-  return {
-    severity: 'critical', detector: 'bounce_rate',
-    summary: worst.sender_email + ' bounce rate ' + worst.bounce_rate.toFixed(1) + '% over ' + GOVERNANCE.bounceWindowDays + ' days (pauses at ' + GOVERNANCE.bounceRateHaltPct + '%)',
-    detail: worst.bounced + ' bounced today; over the last ' + GOVERNANCE.bounceWindowDays + ' days the rate is above the limit. '
-      + 'That sender is paused automatically — other senders keep sending.',
-  };
-}
-
 /** No detector catches list-quality problems until a real send bounces — this catches it one step earlier, at import. */
 function detectVerificationRisk_() {
   if (!reoonConfigured_()) return null;
