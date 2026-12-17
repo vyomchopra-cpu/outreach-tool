@@ -39,11 +39,13 @@
       off: function (sent, read, any) {
         const pct = sent ? Math.round((read / sent) * 1000) / 10 : 0;
         return { opens: { state: 'measured', count: read, any: any, of: sent, pct: pct, via: 'google' },
+          clicks: { state: 'unavailable', why: 'Link-click counting is off for this campaign' },
           replies: { state: 'unavailable', why: 'Replies can\'t be seen yet' }, bounces: { state: 'unavailable', why: 'Bounces can\'t be seen yet', limit: 3 }, meetings: { state: 'manual', count: 0, why: 'Logged by hand' } };
       },
       on: function (sent, replied, bounced, meetings, read, any) {
         const pct = function (n) { return sent ? Math.round((n / sent) * 1000) / 10 : 0; };
         return { opens: { state: 'measured', count: read, any: any, of: sent, pct: pct(read), via: 'own' },
+          clicks: { state: 'measured', count: Math.round(read / 6), of: sent, pct: pct(Math.round(read / 6)) },
           replies: { state: 'measured', count: replied, of: sent, pct: pct(replied) },
           bounces: { state: 'measured', count: bounced, of: sent, pct: pct(bounced), limit: 3, over: pct(bounced) > 3 },
           meetings: { state: 'manual', count: meetings, why: 'Logged by hand' } };

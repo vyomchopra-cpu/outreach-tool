@@ -80,11 +80,84 @@
         h += '<div class="footnote">Sample data: the step-by-step progress appears here on a live campaign.</div>';
       }
 
+      // who did what: one row per person, filterable, downloadable
+      h += '<div class="sec-title">Who opened, clicked and replied</div><div id="cmPeople" class="surface" style="background:var(--panel);border:1px solid var(--line);margin-top:6px">'
+        + (window.SAMPLE && window.SAMPLE.on ? '<div class="hint">Sample data: the list of people appears here on a live campaign.</div>' : '<div class="hint">Loading…</div>') + '</div>';
+
       h += '<div class="sec-title">Meetings</div><div class="surface" style="background:var(--panel);border:1px solid var(--line);margin-top:6px">'
         + '<div class="hint" style="margin-bottom:8px">We can\'t see meetings automatically. When someone from this campaign books one, add their email so the number stays honest.</div>'
         + '<input id="cmMeet" type="email" placeholder="who booked? name@company.com" style="width:100%;max-width:320px;display:inline-block"> <button class="tiny" data-act="cmMeeting" data-id="' + esc(id) + '">Log a meeting</button></div>'
         + '<div class="footnote" style="margin-top:14px">Requested by ' + esc(who(c.requester)) + ' · run by ' + esc(who(c.runner)) + ' · sending as ' + esc(c.senders.map(who).join(', ') || '—') + '. One email per person: we can\'t yet tell who has replied, so there are no follow-ups.</div>';
       $('cmDetail').innerHTML = h;
+      if (people.id === id && people.data) drawPeople(); // what we already have, at once; then refresh underneath
+      loadPeople(id);
+    }
+
+    // ── the people on one campaign ──
+    let people = { id: '', data: null, filter: 'all' };
+    const PEOPLE_FILTERS = [
+      ['all', 'Everyone', function () { return true; }],
+      ['opened', 'Opened', function (x) { return x.opened; }],
+      ['clicked', 'Clicked', function (x) { return x.clicked; }],
+      ['replied', 'Replied', function (x) { return x.replied; }],
+      ['bounced', 'Bounced', function (x) { return x.bounced; }],
+      ['quiet', 'No response', function (x) { return x.sent && !x.opened && !x.clicked && !x.replied && !x.bounced; }],
+      ['unsent', 'Not sent yet', function (x) { return !x.sent; }],
+    ];
+    const when = function (t) { return t ? new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''; };
+    const tick = function (on, note) { return on ? '<strong>Yes</strong>' + (note ? '<div class="hint">' + esc(note) + '</div>' : '') : '<span class="hint">—</span>'; };
+
+    function loadPeople(id) {
+      if (window.SAMPLE && window.SAMPLE.on) return;
+      if (people.id !== id) people = { id: id, data: null, filter: 'all' };
+      google.script.run.withSuccessHandler(function (r) {
+        if (openId !== id) return; // they moved on while it loaded
+        people.data = r; drawPeople();
+      }).withFailureHandler(function (e) {
+        const box = $('cmPeople'); if (box && openId === id) box.innerHTML = '<div class="msg bad">Could not load the list of people: ' + esc(clean(e.message)) + '</div>';
+      }).campaignResults(id);
+    }
+
+    function drawPeople() {
+      const box = $('cmPeople'), r = people.data;
+      if (!box || !r) return;
+      const rows = r.rows || [];
+      const chips = PEOPLE_FILTERS.map(function (f) {
+        const n = rows.filter(f[2]).length;
+        return '<button class="' + (people.filter === f[0] ? '' : 'secondary ') + 'tiny" data-act="cmFilter" data-f="' + f[0] + '">' + f[1] + ' · ' + n + '</button>';
+      }).join(' ');
+      const test = PEOPLE_FILTERS.filter(function (f) { return f[0] === people.filter; })[0][2];
+      const shown = rows.filter(test);
+      const notes = [];
+      if (!r.trackingOn.opens) notes.push('Opens were not counted for this campaign.');
+      if (!r.trackingOn.clicks) notes.push('Link clicks were not counted for this campaign (tick "Count link clicks" when you set one up).');
+      const auto = rows.filter(function (x) { return x.openedAuto; }).length;
+      if (auto) notes.push(auto + ' more showed an open that looks automatic (a mail app loading the picture), so they are not marked as opened.');
+      box.innerHTML = '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' + chips + '<span class="spacer"></span>'
+        + '<button class="tiny" data-act="cmExport" data-id="' + esc(people.id) + '">Download (CSV)</button></div>'
+        + '<div id="cmExportMsg" class="msg"></div>'
+        + (notes.length ? '<div class="hint" style="margin-top:6px">' + esc(notes.join(' ')) + '</div>' : '')
+        + (shown.length ? '<div class="scrollx" style="margin-top:8px"><table class="slim"><tr><th>Person</th><th>Company</th><th>Sent</th><th>Opened</th><th>Clicked</th><th>Replied</th><th>Other</th></tr>'
+          + shown.slice(0, 200).map(function (x) {
+            const other = x.bounced ? 'Bounced' : (x.unsubscribed ? 'Opted out' : (x.meetingAt ? 'Meeting booked' : (x.sendStatus === 'failed' ? 'Send failed' : '')));
+            return '<tr><td><strong>' + esc(x.name || x.email) + '</strong><div class="hint">' + esc(x.email) + '</div></td><td>' + esc(x.company) + '</td>'
+              + '<td>' + (x.sent ? esc(when(x.sentAt)) + '<div class="hint">as ' + esc(who(x.sender)) + '</div>' : '<span class="hint">' + esc(x.sendStatus === 'pending' ? 'scheduled' : x.sendStatus) + '</span>') + '</td>'
+              + '<td>' + tick(x.opened, (x.humanOpens > 1 ? x.humanOpens + ' times · ' : '') + 'first ' + when(x.firstOpenAt)) + '</td>'
+              + '<td>' + tick(x.clicked, (x.clicks > 1 ? x.clicks + ' times · ' : '') + 'last ' + when(x.lastClickAt)) + '</td>'
+              + '<td>' + tick(x.replied, when(x.repliedAt)) + '</td><td>' + esc(other) + '</td></tr>';
+          }).join('') + '</table></div>'
+          + (shown.length > 200 ? '<div class="hint" style="margin-top:6px">Showing the first 200 of ' + shown.length + '. The download has everyone.</div>' : '')
+          : '<div class="hint" style="margin-top:10px">Nobody in this group yet.</div>');
+    }
+
+    // Apps Script serves the page in a sandboxed frame, so the file is handed over as a Blob the browser saves.
+    function saveCsv(p) {
+      try {
+        const url = URL.createObjectURL(new Blob([p.csv], { type: 'text/csv;charset=utf-8;' }));
+        const a = document.createElement('a'); a.href = url; a.download = p.filename; document.body.appendChild(a); a.click();
+        setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
+        return true;
+      } catch (e) { return false; }
     }
 
     function loadAuto(then) {
@@ -106,7 +179,16 @@
     ROW_ACTIONS.cmHome = function () { window.showView('home'); };
     ROW_ACTIONS.cmStop = function (d) { const c = find(d.id); if (c && confirm('Stop "' + c.name + '"? Nothing more is sent until an admin resumes it.')) call('stopAutoCampaign', [d.id], 'Campaign stopped'); };
     ROW_ACTIONS.cmRelease = function (d) { if (confirm('Send the rest now? Only do this if the first emails look right.')) call('releaseCanary', [d.id], 'Released — the rest is being scheduled'); };
-    ROW_ACTIONS.cmNudge = function (d) { call('nudgeApproval', [d.id], 'Reminder sent'); };
+    ROW_ACTIONS.cmFilter = function (d) { people.filter = d.f; drawPeople(); };
+    ROW_ACTIONS.cmExport = function (d) {
+      if (ui.sampleGuard()) return;
+      const say = function (t, cls) { const m = $('cmExportMsg'); if (m) { m.textContent = t; m.className = 'msg ' + (cls || ''); } };
+      say('Building the file…');
+      google.script.run.withSuccessHandler(function (p) {
+        say(saveCsv(p) ? 'Downloaded ' + p.rowCount + ' people as ' + p.filename : 'The download was blocked — allow pop-ups for this page and try again.', 'good');
+      }).withFailureHandler(function (e) { say(clean(e.message), 'bad'); }).exportCampaignCsv(d.id);
+    };
+    ROW_ACTIONS.cmNudge =function (d) { call('nudgeApproval', [d.id], 'Reminder sent'); };
     ROW_ACTIONS.cmMeeting = function (d) {
       const e = $('cmMeet').value.trim(); if (!e) { ui.toast('Add the email of the person who booked.'); return; }
       call('logMeeting', [d.id, e], 'Meeting logged');

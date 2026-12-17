@@ -41,7 +41,7 @@
     // ── the draft ──
     function fresh() {
       return { step: 0, name: '', requestRef: '', requests: null, lists: null, senders: null, listId: '', summary: null, pool: [], estimate: null,
-        subject: '', preheader: '', body: '', htmlMode: false, tz: 'sender', interval: '', trackOpens: true, trackClicks: false,
+        subject: '', preheader: '', body: '', htmlMode: false, tz: 'sender', interval: '', trackOpens: true, trackClicks: false, skipChecks: false,
         review: null, sent: null, busy: false, preferred: '', links: null };
     }
     let S = fresh();
@@ -51,7 +51,7 @@
     function input() {
       return { name: S.name, subject: S.subject, preheader: S.preheader, bodySource: S.body, bodyMode: S.htmlMode ? 'html' : 'simple',
         senderPool: S.pool, listId: S.listId, tzMode: S.tz, intervalMinutes: S.interval ? Number(S.interval) : undefined,
-        trackOpens: S.trackOpens, trackClicks: S.trackClicks, requestRef: S.requestRef };
+        trackOpens: S.trackOpens, trackClicks: S.trackClicks, skipChecks: S.skipChecks, requestRef: S.requestRef };
     }
     function capture() {
       const nm = $('ncName'); if (nm) S.name = nm.value.trim();
@@ -63,6 +63,7 @@
       const iv = $('ncGap'); if (iv) S.interval = iv.value.trim();
       const to = $('ncOpens'); if (to) S.trackOpens = to.checked;
       const tc = $('ncClicks'); if (tc) S.trackClicks = tc.checked;
+      const sk = $('ncSkip'); if (sk) S.skipChecks = sk.checked;
     }
 
     // ── frame ──
@@ -295,6 +296,7 @@
         + '<div><label>Minutes between emails</label><input type="number" id="ncGap" style="width:100%" min="1" placeholder="automatic" value="' + esc(S.interval) + '"></div></div>'
         + '<label style="margin-top:10px"><input type="checkbox" id="ncOpens"' + (S.trackOpens ? ' checked' : '') + '> Count opens <span class="hint">needed for open rate</span></label>'
         + '<label><input type="checkbox" id="ncClicks"' + (S.trackClicks ? ' checked' : '') + '> Count link clicks <span class="hint">off by default — rewritten links can hurt inbox placement</span></label>'
+        + '<label><input type="checkbox" id="ncSkip"' + (S.skipChecks ? ' checked' : '') + '> Skip the test email and the first-5 check <span class="hint">admins only — everyone is scheduled as soon as the senders approve; for internal tests or a list you trust</span></label>'
         + '</div></details></div>'
         + '<div><div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><strong style="font-size:13px">Preview</strong><span class="spacer"></span>'
         + '<button class="secondary tiny" id="ncDesk">Desktop</button><button class="secondary tiny" id="ncPhone">Phone</button></div>'
@@ -325,7 +327,7 @@
       $('ncDesk').onclick = function () { $('ncPrev').style.width = '100%'; };
       $('ncPhone').onclick = function () { $('ncPrev').style.width = '375px'; };
       $('ncSubject').onblur = $('ncPre').onblur = preview;
-      if (S.htmlMode || S.interval || S.tz !== 'sender' || !S.trackOpens || S.trackClicks) $('ncAdv').open = true;
+      if (S.htmlMode || S.interval || S.tz !== 'sender' || !S.trackOpens || S.trackClicks || S.skipChecks) $('ncAdv').open = true;
       preview();
     }
     function drawEditor() {

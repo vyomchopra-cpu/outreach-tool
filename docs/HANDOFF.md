@@ -3,6 +3,30 @@
 Rewritten 2026-12-17. Read this cold: it assumes nothing carried over from the conversations that produced it. The August 2026 version of
 this file described the first build and one IT blocker; that is long resolved, so it was replaced.
 
+## Update, 2026-12-17 evening — read this first (branch `optional-checks-and-results`, NOT committed, NOT deployed)
+Built on top of `restart-checks-in` (PR #5, still open). Version bumped to **0.22.0** because a column was added (`Campaigns.skip_checks`);
+the console adds the header by itself on first load after the deploy (`migrateSchemaIfNeeded_`). `node test/qa.mjs` → **195 passed**.
+1. **Test email + first-five check are optional.** `skipChecks` on `startAutoCampaign` → `Campaigns.skip_checks = '1'`; `advanceCampaign_`
+   goes `awaiting_approval → releasing → running` (approval and preflight still apply). Admin only: `assertMemberMaySend_` forces it off.
+   Box is under "More options" on the Send screen (`ncSkip`).
+2. **Burst fix (found in Test_1: six emails in 19 seconds).** `pollDueJobs` hands out at most `GOVERNANCE.maxProspectSendsPerPoll` (1) prospect
+   email per check-in and none inside `minSendGapMinutes` (4) of that sender's last one (`pacedHandout_`, `lastProspectSentAt_`).
+   Side effect: a sender tops out at about 12 an hour, which is above the 20-a-day cap, so nothing is slower in practice; a fixed interval
+   under 5 minutes is not honoured.
+3. **Results by person** on the Campaigns screen (`cmPeople` in `admin/ui/Campaigns.html`): sent / opened / clicked / replied per name,
+   filters, CSV download. `campaignResults` and `exportCampaignCsv` are now member functions limited to the caller's own campaigns.
+   Reply time comes from `Signals.matched_recipient_id`. New Clicks tile (`campaignMetrics_`).
+4. **Merge values.** Two real bugs: a custom-column tag could never launch (checks ran against a sample person with no custom
+   columns → `preflightSample_`), and blanks were only found at send time (→ `missingMergeValues_`, check `merge_values_for_everyone`,
+   in both `runPreflight_` and the Checks step).
+5. **Simulation:** `simWorld_` in `test/qa.mjs` runs the console and the gateway on one fake Sheet with a movable clock. The 200-person
+   run (2 fully ramped senders) finishes in 6 working days, max 20 a day per sender, closest pair 5 minutes apart.
+**Live state read from the Sheet at ~10:20 UTC:** Test_1 all 6 sent (10:08:30–10:08:49 UTC, the burst). Tracking has 5 opens and 2 clicks
+for it. Both real senders report `gmailApi: true, signals: true` on 0.21.0, so replies and bounces are visible. Every Test_1 recipient has
+`verify_status = error_http_403`: **the Reoon address check is failing with HTTP 403** (key or plan), so nothing is being verified.
+**Not verified:** nothing was clicked through in the live console; the new screen parts were not checked in a browser against live data.
+**Next:** commit, PR, merge, deploy all three projects (gateway carries the burst fix, console the rest; agent only for the version).
+
 ## One-line status
 The tool is built, deployed and in pilot (version 0.21.0, released 2026-12-15). A QA pass plus a CTO-lens review (the "Akash review")
 found gaps. **PR #1 is merged (`f8d1f32`) and the three Apps Script projects were redeployed on 2026-12-17** to their existing

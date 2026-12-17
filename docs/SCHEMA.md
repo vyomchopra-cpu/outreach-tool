@@ -48,6 +48,7 @@ Column order below is authoritative — `Store.gs` bootstraps headers from it an
 | `projected_completion` | date | Computed at launch, shown to the admin, stored for honesty |
 | `track_opens` / `track_clicks` | bool | Per-campaign tracking choices, set on the Compose step. Blank (campaigns created before these existed) means the defaults in `shared/Config.gs`: opens on, clicks off. Appended last, so older rows read blank. |
 | `request_ref` | string | The campaign-request form response this was started from (`<submitted-at>|<requester email>`), or blank. Lets the request list show which requests already have a campaign. Appended last. |
+| `skip_checks` | `'1'` or blank | The admin who pressed Send chose to skip the test email and the first-five check: on approval everyone is scheduled at once. Always blank for a member's campaign. Added in 0.22.0 |
 | `auto_mode`, `auto_started_by`, `auto_started_at`, `auto_note` | | The automatic flow (`docs/AUTO_FLOW.md`): flag, who pressed Send, when, and the one-line status shown on the Send tab. |
 | `seed_run_tag`, `canary_launched_at`, `list_id` | | Which test-email batch belongs to this run, when the first sends were scheduled, and the saved list it was built from. |
 

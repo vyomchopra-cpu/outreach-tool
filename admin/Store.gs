@@ -16,7 +16,9 @@ const SCHEMA = {
     // automatic flow
     'auto_mode', 'auto_started_by', 'auto_started_at', 'seed_run_tag', 'canary_launched_at', 'auto_note', 'list_id',
     // self-serve and follow-ups: who must approve each campaign, and what a follow-up is a follow-up OF
-    'approval_policy', 'followup_of', 'followup_segment', 'reply_check_by', 'reply_check_at', 'reply_check_note'],
+    'approval_policy', 'followup_of', 'followup_segment', 'reply_check_by', 'reply_check_at', 'reply_check_note',
+    // '1' = the person who pressed Send chose to skip the test email and the first-five check
+    'skip_checks'],
   Recipients: ['id', 'campaign_id', 'email', 'first_name', 'last_name', 'company', 'title',
     'recipient_tz', 'custom', 'assigned_sender', 'status', 'status_reason', 'verify_status', 'meeting_at'],
   Queue: ['id', 'campaign_id', 'recipient_id', 'sender_email', 'due_at_utc', 'status',

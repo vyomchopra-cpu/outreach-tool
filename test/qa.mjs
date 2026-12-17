@@ -1039,7 +1039,8 @@ function extractFunctions_(src) {
 const MEMBER_FUNCTIONS = ['getBootstrap', 'getHomeModel', 'listCampaignRequests', 'importHtmlUpload', 'createListFromCsv', 'createListFromFile',
   'listSummary', 'verifyListWithReoon', 'listSavedLists', 'archiveList', 'estimateForSelection', 'previewDraftContent', 'reviewDraft',
   'startAutoCampaign', 'stopAutoCampaign', 'listAutoCampaigns', 'releaseCanary', 'nudgeApproval', 'logMeeting', 'manuallySuppressBulk',
-  'listAvailableSenders', 'inspectRequestLinks', 'importListFromRequest', 'importCopyFromRequest', 'followUpOptions', 'createFollowUpList'];
+  'listAvailableSenders', 'inspectRequestLinks', 'importListFromRequest', 'importCopyFromRequest', 'followUpOptions', 'createFollowUpList',
+  'campaignResults', 'exportCampaignCsv'];
 const GUARD_EXEMPT = new Set(['doGet', 'approveCampaignAsExec']);
 function publicAdminFunctions_() {
   const adminFiles = readdirSync('admin').filter(f => f.endsWith('.gs'));
@@ -1150,7 +1151,8 @@ check('pollDueJobs filters ineligible rows before applying the allowance', () =>
   if (!poll) throw new Error('pollDueJobs not found');
   if (/prospects\.slice\(0,\s*allowance\)/.test(poll[0]))
     throw new Error('pollDueJobs slices to the allowance before eligibility — dropped rows would starve the queue');
-  if (!/hydrateDueJob_\(/.test(poll[0]) || !/prospectsTaken\s*>=\s*allowance/.test(poll[0]))
+  if (!/hydrateDueJob_\(/.test(poll[0]) || !/prospectsTaken\s*>=\s*prospectLimit/.test(poll[0])
+    || !/prospectLimit\s*=\s*Math\.min\(allowance,/.test(poll[0]))
     throw new Error('pollDueJobs does not apply the allowance to eligible rows');
 });
 check('campaign HTML is never rendered unsandboxed, and row buttons carry no inline handlers built from data', () => {
@@ -2138,12 +2140,21 @@ check('GATE (gateway, run for real): the kill switch stops every job, and a send
   const due = new Date(Date.now() - 3600000);
   gw.insert('Recipients', Array.from({ length: 30 }, (_, i) => ({ id: 'c1-r' + i, campaign_id: 'c1', email: `p${i}@example.com`, first_name: 'P', status: 'scheduled', custom: {} })));
   gw.insert('Queue', Array.from({ length: 30 }, (_, i) => ({ id: `c1-r${i}-q`, campaign_id: 'c1', recipient_id: 'c1-r' + i, sender_email: email, due_at_utc: due, status: 'pending', attempts: 0 })));
-  const got = gw.call('pollDueJobs', email, SECRET).length;
-  if (got !== 20) throw new Error('a fully-ramped sender should be handed exactly 20 of 30 due jobs, got ' + got);
-  // 15 already sent today -> only 5 more may be handed out
-  for (let i = 0; i < 15; i++) gw.call('updateRow_', 'Queue', `c1-r${i}-q`, { status: 'sent', sent_at: new Date() });
+  // 30 emails are an hour overdue. One check-in is handed ONE, never the backlog (the first live test sent six in 19 seconds).
+  const got = gw.call('pollDueJobs', email, SECRET);
+  if (got.length !== 1) throw new Error('an overdue backlog must drain one email per check-in, got ' + got.length + ' in one go');
+  // it has just gone out: a second check-in straight away (someone pressing the "check now" link) is handed nothing
+  gw.call('updateRow_', 'Queue', got[0].queueId, { status: 'sent', sent_at: new Date() });
+  if (gw.call('pollDueJobs', email, SECRET).length !== 0) throw new Error('a second email was handed out seconds after the last one');
+  // once the gap has passed, the next one is handed out
+  const gapMs = gw.eval('GOVERNANCE.minSendGapMinutes') * 60000 + 1000;
+  gw.call('updateRow_', 'Queue', got[0].queueId, { sent_at: new Date(Date.now() - gapMs) });
+  if (gw.call('pollDueJobs', email, SECRET).length !== 1) throw new Error('nothing was handed out after the gap had passed');
+  // the day's cap still holds: with 20 sent today, nothing more
+  const sentIds = gw.rows('Queue').filter((q) => q.status === 'pending').slice(0, 19).map((q) => q.id);
+  sentIds.forEach((id) => gw.call('updateRow_', 'Queue', id, { status: 'sent', sent_at: new Date(Date.now() - gapMs) }));
   const later = gw.call('pollDueJobs', email, SECRET).length;
-  if (later !== 5) throw new Error('with 15 sent today only 5 more are allowed, got ' + later);
+  if (later !== 0) throw new Error('with 20 sent today nothing more is allowed, got ' + later);
   // kill switch: nothing at all
   gw.insert('Control', [{ key: 'kill_switch', value: 'on', updated_at: new Date(), updated_by: 'test' }]);
   if (gw.call('pollDueJobs', email, SECRET).length !== 0) throw new Error('jobs were handed out with the kill switch on');
@@ -3438,7 +3449,10 @@ check('open rate on Home/Campaigns: likely-read opens match the Results tab, aut
   const none = by('c3');
   if (none.state !== 'measured' || none.of !== 0 || none.pct !== 0) throw new Error('nothing-sent case wrong: ' + JSON.stringify(none));
   // the opens metric sits beside the others
-  if (Object.keys(m.campaigns[0].metrics).sort().join() !== 'bounces,meetings,opens,replies') throw new Error('metrics keys: ' + Object.keys(m.campaigns[0].metrics));
+  // clicks: c1 has link-click counting off (the default), so it says so and shows no rate
+  const noClicks = m.campaigns.find((c) => c.id === 'c1').metrics.clicks;
+  if (noClicks.state !== 'unavailable' || /%/.test(JSON.stringify(noClicks))) throw new Error('clicks should say "not counted" when link counting is off: ' + JSON.stringify(noClicks));
+  if (Object.keys(m.campaigns[0].metrics).sort().join() !== 'bounces,clicks,meetings,opens,replies') throw new Error('metrics keys: ' + Object.keys(m.campaigns[0].metrics));
   // the page words each state (so a state cannot silently render as blank)
   const home = readFileSync('admin/ui/Home.html', 'utf8');
   ['Not counted', 'Nothing sent yet', 'likely read', 'look automatic', 'counted via a Google address'].forEach((txt) => { if (!home.includes(txt)) throw new Error('the Opens tile never says "' + txt + '"'); });
@@ -3539,6 +3553,217 @@ check('deploy-all.sh checks everything before it changes anything, and only ever
     if (src === script) throw new Error('could not break the script for: ' + what);
     if (!problem(src)) throw new Error('not caught: ' + what);
   }
+});
+
+// ───── the test email and first-five check are optional; results per person; a 200-person run on a simulated clock ─────
+
+check('skipping the checks is a choice: an admin who ticks it gets everyone scheduled on approval, no test email, no first five; a member never can', () => {
+  const w = autoWorld_();
+  const r = w.start({ skipChecks: true });
+  if (!r.started) throw new Error('did not start: ' + JSON.stringify(r));
+  if (!/released without checks/.test(w.advance())) throw new Error('an approved skip-checks campaign did not go straight to sending');
+  if (w.camp().status !== 'running') throw new Error('status should be running, is ' + w.camp().status);
+  if (w.seeds().length !== 0) throw new Error('a test email was queued although the checks were skipped');
+  if (w.prospects().length !== 12) throw new Error('everyone should be scheduled at once, got ' + w.prospects().length + ' of 12');
+  const row = w.app.call('listAutoCampaigns')[0];
+  if (row.steps.join() !== 'Approval,Sending,Done' || row.step !== 1) throw new Error('the progress rail still shows the skipped steps: ' + JSON.stringify([row.steps, row.step]));
+  // unticked (the default) nothing changes: the test email still goes first
+  const d = autoWorld_(); d.start();
+  if (!/seeding started/.test(d.advance())) throw new Error('the default flow no longer sends the test email first');
+  // a member cannot switch the checks off, whatever the browser sends
+  const m = memberWorld_();
+  m.as('mimi@moveinsync.com');
+  const list = m.app.call('createListFromCsv', 'Mine', m.csv('mm'), 'm.csv');
+  m.start(list, { skipChecks: true });
+  const mine = m.app.rows('Campaigns').find((c) => c.name === 'Mimi campaign');
+  if (m.app.call('skipsChecks_', mine)) throw new Error('a member switched off the test email and the first-five check');
+  // the Send screen offers it
+  if (!readFileSync('admin/ui/NewCampaign.html', 'utf8').includes('id="ncSkip"')) throw new Error('the Send screen has no "skip the checks" box');
+});
+
+check('results by person: who opened, clicked and replied is listed by name, downloadable, and only for your own campaign', () => {
+  const w = issueWorld_();
+  const { app, now } = w;
+  app.insert('Senders', [w.sender('asha@moveinsync.com', { capabilities: { signals: true } })]);
+  app.insert('Campaigns', [w.camp('c1', { track_opens: true, track_clicks: true })]);
+  const names = ['Asha', 'Bala', 'Chitra', 'Dev'];
+  app.insert('Recipients', names.map((n, i) => ({ id: `c1-r${i}`, campaign_id: 'c1', email: `${n.toLowerCase()}@example.com`, first_name: n, last_name: 'Rao',
+    company: 'Acme, Inc', status: i === 2 ? 'replied' : (i === 3 ? 'bounced' : 'sent'), custom: {} })));
+  app.insert('Queue', names.map((n, i) => ({ id: `c1-q${i}`, campaign_id: 'c1', recipient_id: `c1-r${i}`, sender_email: 'asha@moveinsync.com', due_at_utc: now, status: 'sent', sent_at: now })));
+  const ev = (r, kind, machine = false, url = '') => ({ ts: now, kind, campaign_id: 'c1', recipient_id: `c1-r${r}`, sender_email: 'asha@moveinsync.com', url, user_agent: 'x', machine_suspected: machine });
+  app.insert('Tracking', [ev(0, 'open'), ev(0, 'click', false, 'https://moveinsync.com'), ev(1, 'open', 'TRUE'), ev(2, 'open')]);
+  app.insert('Signals', [{ ts: now, sender_email: 'asha@moveinsync.com', kind: 'reply', gmail_message_id: 'g', in_reply_to: '<x>', from_header: 'c', matched_recipient_id: 'c1-r2' }]);
+
+  const r = app.call('campaignResults', 'c1');
+  const by = (n) => r.rows.find((x) => x.name === n + ' Rao');
+  if (!by('Asha').opened || !by('Asha').clicked || by('Asha').replied) throw new Error('Asha opened and clicked: ' + JSON.stringify(by('Asha')));
+  if (by('Bala').opened || !by('Bala').openedAuto) throw new Error('an automatic open must not be listed as a person opening: ' + JSON.stringify(by('Bala')));
+  if (!by('Chitra').replied || !by('Chitra').repliedAt) throw new Error('Chitra replied, with a time: ' + JSON.stringify(by('Chitra')));
+  if (!by('Dev').bounced) throw new Error('Dev bounced');
+  // Home's Clicks tile says the same thing
+  const clicks = app.call('buildHomeModel_', now).campaigns.find((c) => c.id === 'c1').metrics.clicks;
+  if (clicks.state !== 'measured' || clicks.count !== 1 || clicks.of !== 4 || clicks.pct !== 25) throw new Error('Clicks tile wrong: ' + JSON.stringify(clicks));
+  // the download: plain yes/no columns, one line per person, names with commas intact
+  const csv = app.call('exportCampaignCsv', 'c1');
+  const lines = csv.csv.replace(/^﻿/, '').split('\r\n');
+  const head = lines[0].split(',');
+  ['opened', 'clicked', 'replied', 'bounced', 'clicked_links', 'replied_at'].forEach((h) => { if (!head.includes(h)) throw new Error('the download has no "' + h + '" column'); });
+  if (lines.length !== 5) throw new Error('expected a header and 4 people, got ' + lines.length + ' lines');
+  const asha = lines.find((l) => l.startsWith('asha@example.com'));
+  if (!/"Acme, Inc"/.test(asha) || !/,yes,yes,no,no,/.test(asha) || !asha.includes('https://moveinsync.com')) throw new Error('Asha\'s line is wrong: ' + asha);
+  // the Campaigns screen shows it, with a download button
+  const page = readFileSync('admin/ui/Campaigns.html', 'utf8');
+  ['cmPeople', 'cmExport', 'campaignResults', 'exportCampaignCsv', 'Clicked', 'Replied'].forEach((t) => { if (!page.includes(t)) throw new Error('the Campaigns screen is missing ' + t); });
+  // someone else's campaign is refused
+  app.call('grantAccess', 'mimi@moveinsync.com', 30, 'test', 'member');
+  app.state.user = 'mimi@moveinsync.com';
+  expectErr_(() => app.call('campaignResults', 'c1'), /isn't yours/, 'a member reading another person\'s campaign');
+  expectErr_(() => app.call('exportCampaignCsv', 'c1'), /isn't yours/, 'a member downloading another person\'s campaign');
+});
+
+/**
+ * The console and the gateway on ONE fake Sheet, with a clock the test moves. `agentTick` does what a sender's app
+ * does every five minutes: ask for work, refuse anything outside 9-5 on a weekday, fill the email in, report it sent.
+ */
+function simWorld_(people, t0) {
+  const tables = new Map();
+  const senders = [ADMIN_USER, 'asha@moveinsync.com'];
+  const app = createFakeApps({ user: senders[0], tables });
+  const gw = createFakeApps({ project: 'gateway', tables });
+  const CLOCK = `(function () { const R = Date; globalThis.__now = ${t0};
+    globalThis.Date = class extends R {
+      constructor(...a) { if (a.length === 0) super(globalThis.__now); else super(...a); }
+      static now() { return globalThis.__now; }
+      static [Symbol.hasInstance](v) { return Object.prototype.toString.call(v) === '[object Date]'; }
+    }; })()`;
+  [app, gw].forEach((a) => a.eval(CLOCK));
+  let nowMs = t0;
+  const setNow = (ms) => { nowMs = ms; app.sandbox.__now = ms; gw.sandbox.__now = ms; };
+  app.bootstrap();
+  const SECRET = 'k';
+  senders.forEach((email, i) => {
+    app.insert('Senders', [{ email, display_name: 'S' + i, status: 'active', ramp_start_date: new Date(t0 - 30 * 864e5), timezone: 'Asia/Kolkata',
+      last_heartbeat: new Date(t0), sends_expire_at: '', capabilities: { signals: false }, secret_hash: gw.call('sha256Hex_', SECRET) }]);
+    app.insert('Delegations', [{ id: 'dg' + i, requested_by: senders[0], delegator_email: email, status: 'approved', approval_mode: 'blanket', days_requested: 14, days_approved: 14 }]);
+  });
+  const list = app.call('createListFromCsv', 'Two hundred', people.csv, 'p.csv');
+  const ist = (ms) => { const d = new Date(ms + 5.5 * 3600000); return { day: d.toISOString().slice(0, 10), hour: d.getUTCHours(), dow: d.getUTCDay() }; };
+  const inWindow = (ms) => { const p = ist(ms); return p.dow >= 1 && p.dow <= 5 && p.hour >= 9 && p.hour < 17; };
+  const sends = []; // { email, sender, at, subject, html }
+  const agentTick = () => {
+    senders.forEach((email) => {
+      gw.call('updateRow_', 'Senders', email, { last_heartbeat: new Date(nowMs) });
+      gw.call('pollDueJobs', email, SECRET).forEach((job) => {
+        if (!job.skipSendWindow && !inWindow(nowMs)) return; // left pending, exactly as the sender's app does
+        const extras = { unsubscribe: email.split('@')[0] + '+unsub@moveinsync.com' };
+        const rendered = gw.call('render_', job.campaign.body_source, job.recipient, extras, { preheader: job.campaign.preheader });
+        const subject = gw.call('applyMerge_', job.campaign.subject, gw.call('mergeDataForRecipient_', job.recipient, extras), { escape: false });
+        gw.call('reportSent', email, SECRET, job.queueId, '<' + job.queueId + '@sim>');
+        if (!job.skipSendWindow) sends.push({ email: job.recipient.email, sender: email, at: nowMs, subject, html: rendered.html });
+      });
+    });
+  };
+  return { app, gw, senders, list, setNow, now: () => nowMs, ist, inWindow, agentTick, sends };
+}
+
+function twoHundredPeople_() {
+  // Deliberately untidy, the way a real export is: accents, an apostrophe, an ampersand, a comma inside a company
+  // name, a one-word name, and a custom column the email uses.
+  const firsts = ['Aarav', 'Zoë', 'D\'Arcy', 'José', 'Ngozi', 'Li', 'Søren', 'Anne-Marie'];
+  const companies = ['Acme & Sons', '"Smith, Jones LLP"', 'Tata <Digital>', 'Société Générale', 'O\'Reilly Media', 'MoveInSync'];
+  const cities = ['Bengaluru', 'São Paulo', 'Pune', 'Manila'];
+  const rows = Array.from({ length: 200 }, (_, i) => ({
+    email: `person${i}@example.com`, first: firsts[i % firsts.length], company: companies[i % companies.length], city: cities[i % cities.length] }));
+  const csv = 'Email,First Name,Company,city\n' + rows.map((r) => [r.email, r.first, r.company, r.city].join(',')).join('\n');
+  return { rows, csv };
+}
+
+check('SIMULATION, 200 people over two senders on a moving clock: every email is filled in to the last person, none leave in a burst, caps and hours hold, and it finishes', () => {
+  const t0 = Date.parse('2026-12-14T03:35:00Z'); // Monday 09:05 in India
+  const people = twoHundredPeople_();
+  const w = simWorld_(people, t0);
+  const r = w.app.call('startAutoCampaign', { name: 'Sim 200', subject: 'A note for {{firstName}} at {{company}}', preheader: 'About {{city}}',
+    bodySource: '<p>Hi {{firstName}},</p><p>How is {{company}} finding {{city}}?</p><p>Not relevant? Write to {{unsubscribe}}.</p>',
+    senderPool: w.senders, listId: w.list.id, tzMode: 'sender' });
+  if (!r.started || r.added !== 200) throw new Error('did not start with all 200: ' + JSON.stringify(r).slice(0, 400));
+  const camp = () => w.app.rows('Campaigns')[0];
+  const STEP = 5 * 60000;
+  let released = false, steps = 0;
+  for (let ms = t0; camp().status !== 'completed'; ms += STEP) {
+    if (++steps > 12 * 24 * 30) throw new Error('not finished after 30 simulated days; status ' + camp().status + ', note: ' + camp().auto_note + ', sent ' + w.sends.length);
+    w.setNow(ms);
+    w.agentTick();
+    w.app.call('advanceCampaign_', camp(), new Date(ms), false);
+    // With no bounce detection and an unchecked list the tool refuses to release on a guess: a person presses the button.
+    if (!released && /Needs a person/.test(camp().auto_note || '')) { w.app.call('releaseCanary', camp().id); released = true; }
+    if (['paused', 'halted'].includes(camp().status)) throw new Error('the campaign stopped itself: ' + camp().auto_note);
+  }
+  // 1. everyone got exactly one email
+  if (w.sends.length !== 200) throw new Error(w.sends.length + ' emails went out for 200 people');
+  if (new Set(w.sends.map((s) => s.email)).size !== 200) throw new Error('somebody was emailed twice');
+  // 2. filled in properly, to the last person: their own name, company and city, correctly escaped, no tag left over
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  people.rows.forEach((p, i) => {
+    const s = w.sends.find((x) => x.email === p.email);
+    const company = p.company.replace(/^"|"$/g, '');
+    if (/\{\{|\}\}|undefined|null/.test(s.html + s.subject)) throw new Error('person ' + i + ' got an unfilled tag: ' + s.subject + ' / ' + s.html.slice(0, 200));
+    if (s.subject !== 'A note for ' + p.first + ' at ' + company) throw new Error('person ' + i + ' subject wrong: ' + s.subject);
+    if (!s.html.includes('Hi ' + esc(p.first) + ',') || !s.html.includes('How is ' + esc(company) + ' finding ' + esc(p.city) + '?')) throw new Error('person ' + i + ' body wrong: ' + s.html.slice(0, 300));
+  });
+  // 3. no burst, the daily cap, and office hours on weekdays
+  let minGap = Infinity, maxPerDay = 0;
+  w.senders.forEach((sender) => {
+    const mine = w.sends.filter((s) => s.sender === sender).sort((a, b) => a.at - b.at);
+    for (let i = 1; i < mine.length; i++) minGap = Math.min(minGap, (mine[i].at - mine[i - 1].at) / 60000);
+    const perDay = {};
+    mine.forEach((s) => { const d = w.ist(s.at).day; perDay[d] = (perDay[d] || 0) + 1; });
+    maxPerDay = Math.max(maxPerDay, ...Object.values(perDay));
+  });
+  if (minGap < 4) throw new Error('two emails from one sender left ' + minGap + ' minutes apart');
+  if (maxPerDay > 20) throw new Error('a sender sent ' + maxPerDay + ' in one day (the cap is 20)');
+  const outside = w.sends.filter((s) => !w.inWindow(s.at));
+  if (outside.length) throw new Error(outside.length + ' emails left outside 9-5 on a weekday');
+  // 4. the results list and the download have all 200
+  const res = w.app.call('campaignResults', camp().id);
+  if (res.rows.length !== 200 || res.totals.sent !== 200 || res.rows.some((x) => !x.sent)) throw new Error('results do not show all 200 as sent');
+  if (w.app.call('exportCampaignCsv', camp().id).rowCount !== 200) throw new Error('the download does not have all 200');
+  const days = new Set(w.sends.map((s) => w.ist(s.at).day)).size;
+  console.log(`      simulated: 200 people, 2 senders, ${days} working days, closest two emails from one sender ${Math.round(minGap)} min apart, most in a day per sender ${maxPerDay}`);
+});
+
+check('a backlog never leaves as a burst: a sender whose app was off all morning sends one email per check-in when it comes back', () => {
+  const t0 = Date.parse('2026-12-14T03:35:00Z');
+  const people = twoHundredPeople_();
+  const w = simWorld_(people, t0);
+  w.app.call('startAutoCampaign', { name: 'Backlog', subject: 'Hi {{firstName}}', preheader: 'p', skipChecks: true,
+    bodySource: '<p>Hi {{firstName}}</p><p>{{unsubscribe}}</p>', senderPool: w.senders, listId: w.list.id, tzMode: 'sender' });
+  w.app.call('advanceCampaign_', w.app.rows('Campaigns')[0], new Date(t0), false); // scheduled; nobody's app runs until 14:00
+  const back = Date.parse('2026-12-14T08:30:00Z'); // 14:00 in India: hours of mail are overdue
+  const overdue = w.app.rows('Queue').filter((q) => new Date(q.due_at_utc).getTime() <= back).length;
+  if (overdue < 10) throw new Error('the scenario needs a backlog; only ' + overdue + ' were overdue');
+  for (let i = 0; i < 6; i++) { w.setNow(back + i * 5 * 60000); w.agentTick(); } // half an hour of check-ins
+  const perSender = w.senders.map((s) => w.sends.filter((x) => x.sender === s).length);
+  if (perSender.some((n) => n > 6)) throw new Error('a backlog of ' + overdue + ' left as a burst: ' + perSender.join(' and ') + ' emails in 30 minutes');
+  if (perSender.some((n) => n < 5)) throw new Error('the backlog is not draining: ' + perSender.join(' and ') + ' in 30 minutes');
+});
+
+check('a blank cell is caught before Send, not on the day that person\'s email fails: the Checks step and the launch both name who and what', () => {
+  const people = twoHundredPeople_();
+  const lines = people.csv.split('\n');
+  lines[151] = 'person150@example.com,Meera,,Pune'; // row 150: no company
+  const w = simWorld_({ rows: people.rows, csv: lines.join('\n') }, Date.parse('2026-12-14T03:35:00Z'));
+  const input = { name: 'Gap', subject: 'A note for {{firstName}} at {{company}}', preheader: 'p',
+    bodySource: '<p>Hi {{firstName}}</p><p>{{unsubscribe}}</p>', bodyMode: 'html', senderPool: w.senders, listId: w.list.id, tzMode: 'sender' };
+  const review = w.app.call('reviewDraft', input);
+  const line = review.checks.find((c) => c.id === 'merge_values_for_everyone');
+  if (!line || line.level !== 'block' || !/1 of 200/.test(line.text) || !/company/.test(line.text) || !/person150@example\.com/.test(line.text)) throw new Error('the Checks step did not name the gap: ' + JSON.stringify(line));
+  const r = w.app.call('startAutoCampaign', input);
+  if (r.started) throw new Error('a campaign started although one person has no company to fill in');
+  if (!r.problems.some((p) => p.check === 'merge_values_for_everyone' && /person150@example\.com/.test(p.detail))) throw new Error('the refusal does not say who: ' + JSON.stringify(r.problems));
+  if (w.app.rows('Queue').length !== 0) throw new Error('something was queued for a campaign that was refused');
+  // a tag the email does not use is nobody's problem
+  const ok = w.app.call('reviewDraft', { ...input, subject: 'A note for {{firstName}}' }).checks.find((c) => c.id === 'merge_values_for_everyone');
+  if (!ok || ok.level !== 'ok') throw new Error('a blank company blocked an email that never uses it: ' + JSON.stringify(ok));
 });
 
 await Promise.all(pendingChecks);

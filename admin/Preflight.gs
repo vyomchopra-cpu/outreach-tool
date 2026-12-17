@@ -23,12 +23,57 @@ function countLinks_(html) {
 }
 
 /**
+ * Which people have a blank where the email has a merge tag. Uses the same data the send uses
+ * (mergeDataForRecipient_) and the same rule for "blank" (applyMerge_), so this can never pass
+ * someone the send would then refuse. Returns { checked, people, fields: [{token,count}], examples: [email] }.
+ */
+function missingMergeValues_(campaign, recipients, extras) {
+  const tokens = extractMergeTokens_([campaign.subject, campaign.preheader, campaign.body_source].join(' '));
+  const perToken = {};
+  const examples = [];
+  let people = 0;
+  recipients.forEach(function (r) {
+    const data = mergeDataForRecipient_(r, extras);
+    const blank = tokens.filter(function (t) {
+      const v = data[t];
+      return v === undefined || v === null || String(v).trim() === '';
+    });
+    if (!blank.length) return;
+    people++;
+    blank.forEach(function (t) { perToken[t] = (perToken[t] || 0) + 1; });
+    if (examples.length < 3) examples.push(r.email);
+  });
+  return {
+    checked: recipients.length, people: people, examples: examples,
+    fields: Object.keys(perToken).map(function (t) { return { token: t, count: perToken[t] }; })
+      .sort(function (a, b) { return b.count - a.count; }),
+  };
+}
+
+/**
  * Runs every check for a campaign against a sample recipient (preview data)
  * standing in for a real one — same shape checks apply either way, since the
  * merge/size/link/image properties of the rendered output don't depend on
  * which recipient's values filled the tokens.
  */
-function runPreflight_(campaign) {
+/**
+ * The stand-in person the message checks are run against, given the real people it will go to. The fixed "Sam" has
+ * no custom columns, so an email using one ({{city}}) used to be refused as "a field this list doesn't have" even
+ * when every person had it. Each custom column that anyone has a value for is filled in from the first such person.
+ * Whether EVERYONE has a value is a separate check (missingMergeValues_).
+ */
+function preflightSample_(people) {
+  const sample = { first_name: 'Sam', last_name: 'Prospect', company: 'Example Corp', title: 'VP Engineering', custom: {} };
+  (people || []).forEach(function (p) {
+    const custom = p.custom || {};
+    Object.keys(custom).forEach(function (k) {
+      if (sample.custom[k] === undefined && custom[k] !== null && String(custom[k]).trim() !== '') sample.custom[k] = custom[k];
+    });
+  });
+  return sample;
+}
+
+function runPreflight_(campaign, people) {
   const checks = [];
   const fail = function (name, detail) { checks.push({ name: name, ok: false, detail: detail }); };
   const pass = function (name, detail) { checks.push({ name: name, ok: true, detail: detail }); };
@@ -59,7 +104,11 @@ function runPreflight_(campaign) {
     }
   }
 
-  const sample = { first_name: 'Sam', last_name: 'Prospect', company: 'Example Corp', title: 'VP Engineering', custom: {} };
+  // The people this will go to: handed in by the Checks step (a saved list), or read here for a real campaign.
+  const audience = people || (campaign.id ? readRows_('Recipients', function (r) {
+    return r.campaign_id === campaign.id && ['queued', 'scheduled'].indexOf(r.status) !== -1;
+  }) : []);
+  const sample = preflightSample_(audience);
   // {{unsubscribe}} is supplied by the sending agent, not the recipient row.
   // Derived from the campaign's own sender pool so preflight validates against
   // the address that will really be sent (same helper the preview uses).
@@ -71,6 +120,19 @@ function runPreflight_(campaign) {
     pass('merge_tokens_resolve');
   } catch (e) {
     fail('merge_tokens_resolve', e.message);
+  }
+
+  // The sample above always has a first name and a company. Real people do not: a blank cell on row 150 would only
+  // show up when that person's email failed to send, days in. So every person on the campaign is checked now.
+  if (audience.length) {
+    const gaps = missingMergeValues_(campaign, audience, sampleExtras);
+    if (gaps.people > 0) {
+      fail('merge_values_for_everyone', gaps.people + ' of ' + gaps.checked + ' people have nothing to fill in for '
+        + gaps.fields.map(function (f) { return '{{' + f.token + '}} (' + f.count + ')'; }).join(', ')
+        + '. First: ' + gaps.examples.join(', ') + '. Fill those cells in the list, or take the tag out of the email.');
+    } else {
+      pass('merge_values_for_everyone', gaps.checked + ' people checked');
+    }
   }
 
   /**

@@ -14,6 +14,29 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
+## [0.22.0] — 2026-12-17 (built, not yet deployed)
+
+### Added
+- **See who opened, clicked and replied, by name, and download it.** Open a campaign on the Campaigns screen: there is now a list of every
+  person with sent / opened / clicked / replied, buttons to show only the openers, clickers, repliers, bounces or people who did nothing,
+  and a Download button that saves the whole list as a spreadsheet file (yes/no columns first). Anyone can see this for their own
+  campaign; before, it existed only on the admin "Old: Results" tab.
+- **A Clicks tile** beside Opens, Replies and Bounces, on Home and on each campaign. It says "Not counted" when link-click counting was
+  off for that campaign instead of showing a zero.
+- **The test email and the first-five check can be skipped.** On the Send screen, under "More options", an admin can tick "Skip the test
+  email and the first-5 check". Everyone is then scheduled as soon as the senders approve. Unticked, nothing changes. A campaign started
+  by a member always gets both checks.
+
+### Fixed
+- **Emails no longer leave in a burst.** If a sender's app had been off, or the planned times were already in the past, every overdue
+  email used to go out seconds apart the moment the app checked in (the first live test sent six in 19 seconds). Now each check-in
+  (about every 5 minutes) is handed one email, and none if that sender's last one left under 4 minutes ago. A backlog drains steadily.
+- **A column of your own (for example `{{city}}`) can be used in an email.** Before, the checks compared the email with a made-up
+  person who had only a name, company and title, so any other column was refused as "a field this list doesn't have".
+- **A blank cell is caught before Send.** The Checks step and the launch now look at every person on the list and say how many have
+  nothing to fill in, for which tag, and who the first few are. Before, that person's email simply failed on the day it was due.
+- **The results numbers no longer count the campaign's own test emails as delivered**, so Results and Home agree.
+
 ### Changed
 - **The approval page now says what Google's screen says.** It used to say the tool "cannot read your inbox" and mention only sending. It now
   lists everything the permission screen covers (send as you, labels and filters, who an email is from and its subject, your email
