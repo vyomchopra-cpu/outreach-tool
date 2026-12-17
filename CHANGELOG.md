@@ -14,6 +14,20 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
+## [0.24.1] — 2026-12-17 (deployed: gateway @43, agent @50, console @57)
+
+### Fixed
+- **A reply is counted even when it does not answer the campaign email itself.** A reply used to be matched to a person
+  only when it answered the exact email the campaign sent them. A reply to the test copy of the campaign, a reply from a
+  mail program that leaves that link out, or a new email written to the reply address was seen but counted against
+  nobody. Such a reply is now matched by who it is from: the latest email that sender sent to that address.
+- **Home no longer shows "0% replied" when nobody is looking at the inbox.** Replies and bounces are found by the
+  sender's own app. When that app has stopped checking in, the Replies and Bounces tiles now say "Not up to date" (or
+  "at least 2 of 6"), with whose inbox it is and when it was last checked, in place of a plain number.
+- **A campaign started late in the day no longer puts two days of email on one day.** Started after about 16:40, the
+  emails meant for today were moved to the next working day, on top of the ones already planned for that day (40 for
+  one sender where the limit is 20). The whole plan now starts on the next working day and every later day moves with it.
+
 ## [0.24.0] — 2026-12-17 (deployed: gateway @42, agent @49, console @56)
 
 ### Added
