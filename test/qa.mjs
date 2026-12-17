@@ -3023,6 +3023,51 @@ function memberWorld_() {
   return { ...w, as, csv, start, adminStart: w.start };
 }
 
+check('content rules: an admin can waive the opt-out line and the link limit for one campaign, a member never can, and nothing else can be waived', () => {
+  const w = memberWorld_();
+  const { app, as } = w;
+  const both = ['unsubscribe_present', 'link_limit'];
+  const bad = '<p>Hi {{firstName}},</p><p><a href="https://a.example/x">one</a> and <a href="https://b.example/y">two</a></p>';
+  const list = app.call('createListFromCsv', 'A', w.csv('a'), 'a.csv');
+  const input = { name: 'Waived', subject: 'Quick note, {{firstName}}', preheader: 'A short thought', bodySource: bad, bodyMode: 'html',
+    senderPool: ['asha@moveinsync.com'], listId: list.id };
+  const line = (r, id) => r.checks.find((c) => c.id === id) || {};
+
+  // by default both still block, for an admin too — who is offered the way through, on these two lines only
+  let r = app.call('reviewDraft', input);
+  both.forEach((id) => { if (line(r, id).level !== 'block' || !line(r, id).canOverride) throw new Error(id + ' should block an admin and offer the waiver: ' + JSON.stringify(line(r, id))); });
+  if (r.ok) throw new Error('the draft passed without a waiver');
+  if (r.checks.some((c) => c.canOverride && !both.includes(c.id))) throw new Error('a waiver was offered on another rule');
+  let s = app.call('startAutoCampaign', input);
+  if (s.started || s.problems.length !== 2) throw new Error('Send went through without a waiver: ' + JSON.stringify(s));
+
+  // waived: said in words, no longer blocking, and Send goes through with the admin's name recorded
+  r = app.call('reviewDraft', { ...input, preflightOverrides: both });
+  both.forEach((id) => { if (line(r, id).level !== 'warn' || !line(r, id).overridden || !/allowed by an admin/.test(line(r, id).text)) throw new Error(id + ' waived: ' + JSON.stringify(line(r, id))); });
+  if (!r.ok) throw new Error('still blocked after the waiver: ' + JSON.stringify(r.checks.filter((c) => c.level === 'block')));
+  s = app.call('startAutoCampaign', { ...input, preflightOverrides: both });
+  if (!s.started) throw new Error('a waived campaign did not start: ' + JSON.stringify(s));
+  const row = app.rows('Campaigns').find((c) => c.id === s.campaignId);
+  if (row.preflight_overrides !== both.join(',')) throw new Error('the waiver was not saved on the campaign: ' + row.preflight_overrides);
+  if (!app.rows('Events').some((e) => e.campaign_id === s.campaignId && e.actor === ADMIN_USER && /preflight_override/.test(JSON.stringify(e.detail)))) throw new Error('the waiver was not logged');
+  // the launch gate reads the same waiver
+  if (!app.call('runPreflight_', row).ok) throw new Error('the saved waiver is not honoured at launch');
+
+  // a waiver covers the named rule only; one that is not on the list is ignored
+  r = app.call('reviewDraft', { ...input, bodySource: bad + '<img src="https://x/y.png">', preflightOverrides: both.concat('no_images_first_touch') });
+  if (line(r, 'no_images_first_touch').level !== 'block' || r.ok) throw new Error('an image was waived');
+  if (app.call('cleanPreflightOverrides_', 'link_limit, no_images_first_touch,link_limit,x').join() !== 'link_limit') throw new Error('the waiver list is not cleaned');
+
+  // a member: no offer, and a waiver sent anyway is ignored at both the Checks step and Send
+  as('mimi@moveinsync.com');
+  const ml = app.call('createListFromCsv', 'M', w.csv('m'), 'm.csv');
+  r = app.call('reviewDraft', { ...input, listId: ml.id, preflightOverrides: both });
+  both.forEach((id) => { if (line(r, id).level !== 'block' || line(r, id).canOverride || line(r, id).overridden) throw new Error('a member got a waiver on ' + id); });
+  s = w.start(ml, { bodySource: bad, bodyMode: 'html', preflightOverrides: both });
+  if (s.started) throw new Error('a member\'s waiver let the campaign start');
+  if (app.rows('Campaigns').find((c) => c.id === s.campaignId).preflight_overrides) throw new Error('a member\'s waiver was saved');
+});
+
 check('roles: who is an admin, a member, or nobody', () => {
   const { app, as } = memberWorld_();
   const past = new Date(Date.now() - 864e5);

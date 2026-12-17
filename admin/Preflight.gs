@@ -225,8 +225,38 @@ function runPreflight_(campaign, people) {
     }
   }
 
+  // An admin may have allowed this one campaign through a named content rule (see preflightOverridable_).
+  // The check still fails and still says why; it just no longer stops the send, and it is marked so every
+  // screen can say an admin allowed it.
+  const allowed = preflightOverrides_(campaign);
+  checks.forEach(function (c) {
+    if (c.ok === false && c.blocking !== false && allowed.indexOf(c.name) !== -1) { c.blocking = false; c.overridden = true; }
+  });
+
   const blockingFailures = checks.filter(function (c) { return c.ok === false && c.blocking !== false; });
   return { ok: blockingFailures.length === 0, checks: checks };
+}
+
+/**
+ * The content rules an admin may waive for one campaign, and no others. Both stay hard blocks for everyone
+ * by default. Everything else (merge fields, leftover fill-in text, size, images, no sender) is never
+ * waivable: those are mistakes, not judgement calls.
+ */
+function preflightOverridable_() {
+  return ['unsubscribe_present', 'link_limit'];
+}
+
+/** Cleans a list (array or comma-separated cell) down to the rules that may be waived. */
+function cleanPreflightOverrides_(value) {
+  const names = Array.isArray(value) ? value : String(value || '').split(',');
+  const ok = preflightOverridable_();
+  return names.map(function (n) { return String(n).trim(); })
+    .filter(function (n, i, all) { return ok.indexOf(n) !== -1 && all.indexOf(n) === i; });
+}
+
+/** Which rules an admin waived for this campaign (Campaigns.preflight_overrides). */
+function preflightOverrides_(campaign) {
+  return cleanPreflightOverrides_(campaign && campaign.preflight_overrides);
 }
 
 /** Called from the UI before enabling the seed-send / launch buttons. */

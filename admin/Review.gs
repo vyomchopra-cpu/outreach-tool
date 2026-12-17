@@ -7,7 +7,7 @@
  * addresses look risky and will be skipped", "Asha can send 20 a day, so this finishes Thursday".
  * A line is 'ok', 'warn' (worth a look) or 'block' (cannot send until fixed).
  */
-function plainPreflightLine_(check) {
+function plainPreflightLine_(check, isAdmin) {
   const ok = check.ok !== false;
   const d = check.detail || '';
   const map = {
@@ -28,7 +28,12 @@ function plainPreflightLine_(check) {
   };
   const m = map[check.name];
   if (!m) return null; // interval details etc. belong under Advanced, not in front of everyone
-  return { id: check.name, level: ok ? 'ok' : (check.blocking === false ? 'warn' : 'block'), text: ok ? m[0] : m[1] };
+  const line = { id: check.name, level: ok ? 'ok' : (check.blocking === false ? 'warn' : 'block'), text: ok ? m[0] : m[1] };
+  // An admin waived this rule for this campaign: still shown, in the same words, but it no longer stops the send.
+  if (check.overridden) { line.overridden = true; line.text = m[1] + ' — allowed by an admin for this campaign'; }
+  // ...or could: the screen offers "send anyway" only where the server would honour it.
+  else if (line.level === 'block' && isAdmin && preflightOverridable_().indexOf(check.name) !== -1) line.canOverride = true;
+  return line;
 }
 
 function reviewDraft(input) {
@@ -42,6 +47,7 @@ function reviewDraft_(input, actor, now, role) {
   const pool = (input.senderPool || []).filter(Boolean);
   const checks = [];
   const add = function (id, level, text) { checks.push({ id: id, level: level, text: text }); };
+  const isAdmin = (role || 'admin') === 'admin';
 
   // ── the message itself (the same preflight a launch runs) ──
   // The simple editor's text is checked the way it will be sent: cleaned, with the opt-out line added.
@@ -49,13 +55,15 @@ function reviewDraft_(input, actor, now, role) {
   const pseudo = {
     id: '', subject: String(input.subject || ''), preheader: String(input.preheader || ''), body_source: body,
     sender_pool: pool.join(','), interval_minutes: input.intervalMinutes || '', track_opens: input.trackOpens, track_clicks: input.trackClicks,
+    // a member's waiver is ignored here exactly as it is when the campaign is created
+    preflight_overrides: isAdmin ? cleanPreflightOverrides_(input.preflightOverrides).join(',') : '',
   };
   // The people on the chosen list (minus the ones verification will leave out), so the message is checked against
   // the columns they really have and every person is checked for blanks — here, before Send.
   const listPeople = input.listId ? readRows_('ListMembers', function (m) {
     return m.list_id === input.listId && riskyBuckets_().indexOf(m.verify_status) === -1;
   }) : [];
-  runPreflight_(pseudo, listPeople).checks.forEach(function (c) { const line = plainPreflightLine_(c); if (line) checks.push(line); });
+  runPreflight_(pseudo, listPeople).checks.forEach(function (c) { const line = plainPreflightLine_(c, isAdmin); if (line) checks.push(line); });
 
   // ── the people ──
   let people = null;
