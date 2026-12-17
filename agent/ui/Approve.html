@@ -147,8 +147,8 @@
   <!-- ── Approved ────────────────────────────────────── -->
   <div id="doneView" hidden>
     <div class="card">
-      <span class="ok-badge">Approved</span>
-      <h1 style="margin-top:12px">You're all set</h1>
+      <span class="ok-badge" id="doneBadge">Approved</span>
+      <h1 style="margin-top:12px" id="doneTitle">You're all set</h1>
       <p id="doneSummary"></p>
       <p class="muted">Sending stops automatically after that. You don't need
       to do anything to end it.</p>
@@ -179,9 +179,9 @@
   <!-- ── Declined ────────────────────────────────────── -->
   <div id="deniedView" hidden>
     <div class="card">
-      <h1>Declined</h1>
+      <h1 id="deniedTitle">Declined</h1>
       <p id="deniedSummary"></p>
-      <p class="muted">Nothing was authorized and nothing can be sent under
+      <p class="muted" id="deniedNote">Nothing was authorized and nothing can be sent under
       your name. You can close this page.</p>
     </div>
   </div>
@@ -316,8 +316,29 @@
     };
   }
 
+  // The invite stays in the inbox and gets opened again. A request that was already decided must say so, not ask again.
+  function showDecided(d) {
+    var pg = d.page;
+    if (pg.view === 'approved') {
+      var until = new Date(pg.expiresAt).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+      $('doneBadge').textContent = 'Already approved';
+      $('doneTitle').textContent = 'You\'ve already approved this';
+      $('doneSummary').innerHTML = '<b>' + esc(d.requestedByName) + '</b> can send emails under your name until <b>' + esc(until) + '</b>'
+        + (pg.daysLeft != null ? ' (' + esc(pg.daysLeft) + ' day' + (pg.daysLeft === 1 ? '' : 's') + ' left)' : '')
+        + '. Opening this link again changes nothing — there is nothing more to approve.';
+      $('filterCard').hidden = true;
+      show('doneView');
+      return;
+    }
+    $('deniedTitle').textContent = pg.title;
+    $('deniedSummary').textContent = pg.text;
+    $('deniedNote').hidden = true;
+    show('deniedView');
+  }
+
   google.script.run
     .withSuccessHandler(function (d) {
+      if (d.page && d.page.view !== 'ask') { showDecided(d); return; }
       $('myEmail').textContent = d.myEmail;
       $('askWho').textContent = d.requestedByName;
       $('dispName').value = d.suggestedName;
