@@ -12,6 +12,22 @@ belongs in the commit message and the file it touched, not here.
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **Opens are counted through our own address.** The tracking image in new emails loads from `links.moveinsync.com` as a
+  real image, so the Opens tile no longer says "counted via a Google address". Emails already sent are unaffected.
+- **Senders are asked for one more permission: adding labels to their Gmail.** It is needed to sort replies, bounces and
+  opt-outs, and cannot read emails. Existing senders open their `?repair=1` link once to allow it.
+
+### Fixed
+- **Bounces could show as 0% when nobody could see them.** Turning on the Gmail API was enough for the console to call
+  bounces "measured", and an automatic campaign could release the rest of its list on "no bounces". Both now need a sender
+  whose labels, filters and inbox check really work, and emails whose bounces can be matched to a person.
+- **Reply and bounce tracking now sets itself up** for senders who approved before the Gmail API was on, and Diagnostics
+  says what is missing.
+- **One bounce could have been counted many times** once a sender had about 450 replies and bounces on record.
+
 ## [0.21.0] — 2026-12-15
 
 ### Fixed

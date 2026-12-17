@@ -349,7 +349,9 @@ function canaryHealth_(campaign) {
   readRows_('Senders').forEach(function (s) { senders[s.email] = s; });
   const recipients = readRows_('Recipients', function (r) { return r.campaign_id === campaign.id; });
   const signalsOn = pool.every(function (e) { return senders[e] && senders[e].capabilities && senders[e].capabilities.signals === true; });
-  if (signalsOn) {
+  // "No bounces" only means something if a bounce to these emails could have been matched to them.
+  const firstSends = prospectRowsFor_(campaign.id).filter(function (q) { return q.status === 'sent'; });
+  if (signalsOn && firstSends.length > 0 && traceableShare_(firstSends) === 1) {
     const bounced = recipients.filter(function (r) { return r.status === 'bounced'; }).length;
     return bounced === 0 ? { ok: true, reason: 'no bounces among the first sends' }
       : { ok: false, human: false, reason: bounced + ' of the first sends bounced' };

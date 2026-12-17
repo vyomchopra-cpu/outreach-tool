@@ -28,7 +28,11 @@ Send #2's message to IT today — it is the one that has to wait on someone else
 
 ---
 
-## 2. Gmail API grant (IT) — copy and send this
+## 2. Gmail API grant (IT)
+
+**Status, 17 Dec 2026: the API is on.** Diagnostics lists labels and filters. The mail below is kept for the record; it left out one permission, `gmail.labels`, which is added to it now.
+
+**What each sender does once, after the deploy:** open the agent link with `?repair=1` at the end, click **Allow the missing permission** if it is shown, then reload the page. It should say "Reply and bounce tracking is set up". Until a sender does this, the console shows their replies and bounces as "can't be seen yet", never as 0%.
 
 > **Subject: Please enable the Gmail API on one Apps Script Cloud project (project 463752232913)**
 >
@@ -45,28 +49,33 @@ Send #2's message to IT today — it is the one that has to wait on someone else
 >
 > **What the tool will do with it — metadata only, never message bodies:**
 > - scope `gmail.metadata`: read message *headers* (From, To, Subject, Message-ID, In-Reply-To, labels) to spot bounces and replies;
-> - scope `gmail.settings.basic`: create three labels and filters (Replies / Bounces / Unsubscribes) in the sender's own mailbox;
+> - scope `gmail.labels`: create three labels (Replies / Bounces / Unsubscribes) in the sender's own mailbox. It covers labels only, not messages;
+> - scope `gmail.settings.basic`: create the three filters that sort mail into those labels;
 > - sending stays on the existing send-only permission. `gmail.readonly`, `gmail.modify` and `https://mail.google.com/` are **not** requested and a test in our build fails if they are ever added.
 >
 > If Admin console → Security → API controls restricts third-party/internal app scopes, please allow the above for this app.
 >
 > Thanks — happy to walk through the consent screen with you.
 
-**What changes after it is enabled.** Each sender's app reports `gmailApi: true` at its next check-in; labels and filters are created; bounce and reply signals start flowing; the 3% bounce halt becomes real; the Send flow's first-sends check uses real bounces; follow-up sequences can be turned on safely. Nothing for you to change in code.
+**What changes after a sender is set up.** Labels and filters are created; bounce and reply signals start flowing; the 3% bounce halt becomes real; the Send flow's first-sends check uses real bounces. A sender counts as "seeing bounces" only while the API answers, all three labels and filters exist, and their inbox was checked in the last hour. Emails sent before the API was on have no Message-ID on record, so campaigns made of them stay "can't be seen yet".
 
 **One thing to know.** Until this is done, anyone who replies "stop" to an exec's email is **not** automatically suppressed. Only the unsubscribe link (planned) and the opt-out check do that.
 
 ---
 
-## 3. Open tracking on `links.moveinsync.com` (a container run by IT)
+## 3. Open tracking on `links.moveinsync.com` (a service in the internal-tools cluster)
 
-**Why.** Today the open pixel comes from `script.google.com`, which cannot serve a real image (the open is logged but the image is "broken") and shows an unbranded host. A small relay serves a real 1×1 GIF from our own subdomain and passes each open on to the gateway, so there is still one set of numbers.
+**Why.** The gateway's own address is on `script.google.com`, which cannot serve a real image (the open is logged but the image is "broken") and shows an unbranded host. A small relay serves a real 1×1 GIF from our own subdomain and passes each open on to the gateway, so there is still one set of numbers.
 
-**Why a subdomain of `moveinsync.com`.** The mail is sent from real `@moveinsync.com` mailboxes; a tracking host on the same domain matches the sender, which filters like. `links.` has no DNS record today. Do not use `go.` (Pardot), `track.` or `t.` (in use).
+**Why a subdomain of `moveinsync.com`.** The mail is sent from real `@moveinsync.com` mailboxes; a tracking host on the same domain matches the sender, which filters like. Do not use `go.` (Pardot), `track.` or `t.` (in use).
 
-**Where it runs.** IT does not use Netlify, and the company DNS is on AWS Route 53. Services are onboarded through **DIA** (the "Do It All" Slack app, and the Service Onboarding page): DIA builds the service from a Bitbucket repository, then a lead approver and DevOps approve, and DIA sets up the cluster, ingress and DNS itself — so there is no separate DNS ticket. Use **New Service** mode. The exact form values, the Bitbucket repository steps and the commands are in `tracking-relay/README.md`. (A trial copy still exists on Netlify as project `moveinsync-links`; it is not wired to anything and should be deleted once the real service is live.)
+**Where it runs.** IT does not use Netlify, and the company DNS is on AWS Route 53. Services are onboarded through **DIA** (the "Do It All" Slack app, and the Service Onboarding page): DIA builds the service from a Bitbucket repository, then a lead approver and DevOps approve, and DIA sets up the cluster, ingress and DNS itself. The exact form values, the Bitbucket repository steps and the commands are in `tracking-relay/README.md`. (A trial copy still exists on Netlify as project `moveinsync-links`; it is not wired to anything and should be deleted once the real service is live.)
 
-**Then:** check `curl -sI "https://links.moveinsync.com/o.gif?px=00000000000000000000000000000000"` shows `200` and `content-type: image/gif`; set `TRACKING_PIXEL_BASE = 'https://links.moveinsync.com/o.gif'` in `shared/Config.gs`, sync, and redeploy the agent. Only mail sent afterwards uses it. To undo, set it back to empty.
+**INTERNAL, but public.** The target environment is **INTERNAL** (the internal-tools cluster), not PROD, with **Who Can Reach It = Public**. "Private" and "Behind Office Network" would both break it: the image is loaded by the recipient's mail app, which is on neither.
+
+**Status, 17 Dec 2026.** The service runs in internal-tools at `mis-outreach-pixel.moveinsync.com`. `links.moveinsync.com` still goes to an earlier PROD copy. DevOps needs to: confirm the internal copy is public, point `links.moveinsync.com` at it, and retire the PROD copy after that is checked. DIA does not accept a new request for this, because the service is already running there.
+
+**Then:** check `curl -sI "https://links.moveinsync.com/o.gif?px=00000000000000000000000000000000"` shows `200` and `content-type: image/gif`, and open `https://links.moveinsync.com/healthz` on a phone using mobile data (it must say `ok`; an office computer cannot prove the address is public). `TRACKING_PIXEL_BASE` in `shared/Config.gs` is already set to `https://links.moveinsync.com/o.gif`; run `bash scripts/deploy-all.sh`, then send a test campaign to your own inbox and check that the open shows on the Campaigns screen. Only mail sent afterwards uses the new address. To undo, set it back to empty and deploy again.
 
 **What it cannot fix.** Apple Mail and Gmail can fetch the pixel without a person reading. Results already separates "likely human opens" for that reason; a click or a reply is the reliable signal.
 

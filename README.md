@@ -13,8 +13,8 @@ Design by Opus, implementation by Sonnet. Read `docs/BUILD_ORDER.md` first.
 > "We can send as you. We can never read your mail."
 
 This is enforced by **OAuth scope**, not by policy. The sender agent holds
-`gmail.send`, `gmail.settings.basic` and `gmail.metadata`. Message bodies and
-snippets are not merely un-fetched — they are unavailable to the granted token.
+`gmail.send`, `gmail.settings.basic`, `gmail.metadata` and `gmail.labels` (add
+labels, nothing in a message). Message bodies and snippets are not merely un-fetched — they are unavailable to the granted token.
 An exec can verify this on the consent screen before clicking Allow.
 
 If that promise ever weakens, the product is dead. Hence the hard rules below.
@@ -64,7 +64,7 @@ Central Sheet  campaigns · recipients · queue · events · suppression · send
       │ POST status, signals               │ GET due jobs  (5-min poll)
       │                                    ▼
 Sender Agent  ── one per exec, runs INSIDE their Google account ──
-      │        gmail.send · gmail.settings.basic · gmail.metadata
+      │        gmail.send · gmail.settings.basic · gmail.metadata · gmail.labels
       ▼
   Gmail REST API
 ```

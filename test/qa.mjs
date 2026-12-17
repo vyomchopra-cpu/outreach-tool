@@ -924,10 +924,21 @@ check('unsubscribe is a blocking preflight check, not a warning', () => {
   if (m && /blocking:\s*false/.test(m[0])) throw new Error('unsubscribe check is marked non-blocking');
 });
 
-check('agent/appsscript.json scopes are exactly the Tier B set, no more', () => {
+check('agent/appsscript.json scopes are exactly the Tier B set, no more and no fewer', () => {
+  const allowed = ['gmail.send', 'gmail.settings.basic', 'gmail.metadata', 'gmail.labels', 'script.send_mail',
+    'script.external_request', 'script.scriptapp', 'userinfo.email', 'userinfo.profile'];
+  const problem = (scopes) => {
+    const names = scopes.map((s) => s.replace('https://www.googleapis.com/auth/', ''));
+    const extra = names.filter((n) => !allowed.includes(n));
+    const missing = allowed.filter((n) => !names.includes(n));
+    return extra.length ? 'not allowed: ' + extra.join(', ') : missing.length ? 'missing: ' + missing.join(', ') : '';
+  };
   const scopes = JSON.parse(readFileSync('agent/appsscript.json', 'utf8')).oauthScopes;
-  const forbidden = scopes.filter(s => /gmail\.modify|gmail\.readonly|mail\.google\.com/.test(s));
-  if (forbidden.length) throw new Error(`forbidden scope present: ${forbidden.join(', ')}`);
+  if (problem(scopes)) throw new Error(problem(scopes));
+  // Broken on purpose: anything that can read or change mail must be refused, and so must losing the label permission.
+  ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.modify', 'https://mail.google.com/']
+    .forEach((bad) => { if (!problem([...scopes, bad])) throw new Error('not caught: ' + bad); });
+  if (!problem(scopes.filter((s) => !/gmail\.labels/.test(s)))) throw new Error('losing gmail.labels was not caught — labels could not be created');
 });
 
 check('admin/appsscript.json webapp access stays DOMAIN (agent traffic lives in gateway/, so it can stay tight)', () => {
@@ -1839,7 +1850,7 @@ check('home: replies and bounces are never shown as zero when they cannot be see
   const recips = (cid, n) => Array.from({ length: n }, (_, i) => ({ id: `${cid}-r${i}`, campaign_id: cid, email: `${cid}${i}@example.com`, status: 'sent', custom: {} }));
   app.insert('Recipients', [...recips('blind', 10), ...recips('seen', 100)]);
   app.insert('Queue', [...w.queued('blind', 'asha@moveinsync.com', 0, now), ...Array.from({ length: 100 }, (_, i) => ({ id: `s${i}`, campaign_id: 'seen', recipient_id: `seen-r${i}`,
-    sender_email: 'dev@moveinsync.com', due_at_utc: now, status: 'sent', sent_at: now }))]);
+    sender_email: 'dev@moveinsync.com', due_at_utc: now, status: 'sent', sent_at: now, sent_message_id: `<m${i}@mail.gmail.com>` }))]);
   ['seen-r0', 'seen-r1', 'seen-r2'].forEach((id) => app.call('updateRow_', 'Recipients', id, { status: 'bounced' }));   // 3 of 100 = 3.0%
   ['seen-r3', 'seen-r4'].forEach((id) => app.call('updateRow_', 'Recipients', id, { status: 'replied' }));
   app.call('updateRow_', 'Recipients', 'seen-r5', { meeting_at: now });
@@ -1853,6 +1864,11 @@ check('home: replies and bounces are never shown as zero when they cannot be see
   if (m.capabilities.replyDetection || m.capabilities.bounceDetection) throw new Error('capabilities claim detection that one sender lacks');
   if (!m.notices.some((n) => /can't see replies or bounces/.test(n))) throw new Error('the screen is not told to explain the missing numbers');
   if (!m.notices.some((n) => /one email per person/.test(n))) throw new Error('the single-touch limitation is not stated');
+  // the same campaign sent without Message-IDs: its bounces can never be matched, so a number would be a false zero
+  app.rows('Queue').filter((q) => q.campaign_id === 'seen').forEach((q) => app.call('updateRow_', 'Queue', q.id, { sent_message_id: '' }));
+  const untraceable = app.call('buildHomeModel_', now).campaigns.find((c) => c.id === 'seen').metrics;
+  if (untraceable.bounces.state !== 'unavailable' || untraceable.replies.state !== 'unavailable')
+    throw new Error('emails that cannot be traced were shown as measured: ' + JSON.stringify(untraceable.bounces));
   // an empty system is its own state, not a healthy one
   const e = issueWorld_(); e.app.insert('Senders', [e.sender('asha@moveinsync.com')]);
   if (e.app.call('buildHomeModel_', e.now).state !== 'empty') throw new Error('no campaigns should be the "empty" state');
@@ -2439,7 +2455,141 @@ check('idempotency key prevents double-send: reportSent short-circuits on an alr
 
 // --- Stage 5: Signals (Tier B) ---
 
-/** Loads agent/Signals.gs for its pure helpers — scanSignals_ itself needs live Gmail/Properties, left untested here. */
+/**
+ * The real agent code against a pretend Gmail that enforces Google's own rules:
+ * labels cannot be created without gmail.labels, and a property over 9KB is refused.
+ */
+function gmailWorld_({ scopes = ['gmail.settings.basic', 'gmail.metadata', 'gmail.labels'], apiOn = true } = {}) {
+  const app = createFakeApps({ project: 'agent', user: 'asha@moveinsync.com' });
+  const g = { app, scopes, apiOn, labels: [{ id: 'INBOX', name: 'INBOX' }], filters: [], messages: {}, reported: [], labelCreates: 0, scanFails: false };
+  const reply = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
+  const denied = () => reply(403, { error: { message: 'Request had insufficient authentication scopes.' } });
+  app.sandbox.ScriptApp.getOAuthToken = () => 'test-token';
+  app.sandbox.Session.getEffectiveUser = app.sandbox.Session.getActiveUser;
+  app.sandbox.UrlFetchApp.fetch = (url, o = {}) => {
+    if (!url.startsWith('https://gmail.googleapis.com/')) {
+      const call = JSON.parse(o.payload);
+      if (call.action === 'reportSignals') g.reported.push(...call.args[2]);
+      return reply(200, { ok: true, result: {} });
+    }
+    if (!g.apiOn) return reply(403, { error: { message: 'Gmail API has not been used in project 1 before or it is disabled.' } });
+    const path = url.split('/users/me')[1];
+    const post = String(o.method).toLowerCase() === 'post';
+    if (path === '/labels' && !post) return reply(200, { labels: g.labels });
+    if (path === '/labels') {
+      g.labelCreates++;
+      if (!g.scopes.includes('gmail.labels')) return denied();
+      const label = { id: 'L' + g.labels.length, name: JSON.parse(o.payload).name };
+      g.labels.push(label);
+      return reply(200, label);
+    }
+    if (path === '/settings/filters' && !post) return reply(200, { filter: g.filters });
+    if (path === '/settings/filters') { g.filters.push(JSON.parse(o.payload)); return reply(200, {}); }
+    if (path.startsWith('/messages?')) {
+      if (g.scanFails) return reply(500, { error: { message: 'Backend Error' } });
+      const label = g.labels.find((l) => l.id === path.match(/labelIds=([^&]+)/)[1]);
+      return reply(200, { messages: ((label && g.messages[label.name]) || []).slice(0, 25).map((m) => ({ id: m.id })) });
+    }
+    const id = path.match(/^\/messages\/([^?]+)\?format=metadata/)[1];
+    return reply(200, { payload: { headers: Object.values(g.messages).flat().find((m) => m.id === id).headers } });
+  };
+  const props = app.sandbox.PropertiesService.getUserProperties();
+  app.sandbox.PropertiesService.getUserProperties = () => ({ ...props, setProperty(k, v) {
+    if (String(v).length > 9000) throw new Error('Argument too large: value');
+    props.setProperty(k, v);
+  } });
+  g.prop = (k, v) => (v === undefined ? props.getProperty(k) : props.setProperty(k, v));
+  g.fresh = () => app.eval('TRANSPORT_PROBE_CACHE_ = null');   // each real run starts with an empty cache
+  g.tick = () => { g.fresh(); app.call('runSignals_'); g.fresh(); };
+  g.signals = () => { g.fresh(); return app.call('currentCapabilities_').signals; };
+  return g;
+}
+
+check('reply and bounce tracking sets itself up for a sender who approved before the Gmail API was on, and only then reports itself as working', () => {
+  const g = gmailWorld_();
+  if (g.signals() !== false) throw new Error('claimed to see bounces with no labels or filters — the console would show a false 0%');
+  g.tick();
+  const names = g.labels.map((l) => l.name);
+  ['Outreach/Replies', 'Outreach/Bounces', 'Outreach/Unsubscribes'].forEach((n) => { if (!names.includes(n)) throw new Error('label not created: ' + n); });
+  if (g.filters.length !== 3) throw new Error('expected 3 filters, got ' + g.filters.length);
+  if (g.signals() !== true) throw new Error('set up and checked, but not reported as working: ' + g.app.call('signalsStatus_').why);
+  g.tick(); g.tick();
+  if (g.filters.length !== 3 || g.labelCreates !== 3) throw new Error('setup was repeated: ' + g.filters.length + ' filters, ' + g.labelCreates + ' label calls');
+  const tick = stripComments_(readFileSync('agent/Sender.gs', 'utf8')).match(/function tick\(\)[\s\S]*?\n\}/)[0];
+  if (!/runSignals_\(\)/.test(tick)) throw new Error('the automatic check never runs the setup and scan');
+});
+
+check('reply and bounce tracking is never claimed when any part of it is broken', () => {
+  const working = () => { const g = gmailWorld_(); g.tick(); if (!g.signals()) throw new Error('the starting point should be working'); return g; };
+  const breaks = {
+    'the API is off': (g) => { g.apiOn = false; },
+    'a label was deleted': (g) => { g.labels = g.labels.filter((l) => l.name !== 'Outreach/Bounces'); },
+    'a filter was deleted': (g) => { g.filters = g.filters.filter((f) => !f.criteria.from); },
+    'a filter applies another label': (g) => { g.filters.find((f) => f.criteria.from).action.addLabelIds = ['INBOX']; },
+    'a filter was narrowed': (g) => { g.filters.find((f) => f.criteria.from).criteria.subject = 'x'; },
+    'the inbox has not been checked for 2 hours': (g) => { g.prop('SIGNAL_SCAN_OK_AT', String(Date.now() - 2 * 3600000)); },
+  };
+  for (const [what, breakIt] of Object.entries(breaks)) {
+    const g = working();
+    breakIt(g);
+    if (g.signals() !== false) throw new Error('still claims to see bounces when ' + what);
+  }
+  // scans that keep failing do not count as a check of the inbox
+  const g = working();
+  g.prop('SIGNAL_SCAN_OK_AT', String(Date.now() - 2 * 3600000));
+  g.scanFails = true;
+  g.tick();
+  if (g.signals() !== false) throw new Error('a failed scan was counted as a working one');
+});
+
+check('without the label permission, setup fails visibly, is retried hourly rather than every tick, and recovers once granted', () => {
+  const g = gmailWorld_({ scopes: ['gmail.settings.basic', 'gmail.metadata'] });
+  g.tick(); g.tick(); g.tick();
+  if (g.labelCreates !== 1) throw new Error('expected one attempt, got ' + g.labelCreates);
+  if (g.signals() !== false) throw new Error('claims to see bounces without the permission to set it up');
+  g.fresh();
+  if (!/insufficient authentication scopes/.test(g.app.call('signalsStatus_').why)) throw new Error('the reason is not shown: ' + g.app.call('signalsStatus_').why);
+  g.scopes.push('gmail.labels');
+  g.prop('SIGNAL_SETUP_TRIED_AT', String(Date.now() - 2 * 3600000));
+  g.tick();
+  if (g.signals() !== true) throw new Error('did not recover after the permission was granted: ' + g.app.call('signalsStatus_').why);
+});
+
+check('each reply and bounce is reported once, however many there are and however the header is spelled', () => {
+  const g = gmailWorld_();
+  g.tick();
+  const hex = (n) => (0x1900000000000000n + BigInt(n)).toString(16);
+  const all = Array.from({ length: 1200 }, (_, i) => ({ id: hex(i), headers: [{ name: 'From', value: 'Mail Delivery <x@example.com>' }, { name: 'In-reply-to', value: `<m${i}>` }] }));
+  // newest first, as Gmail lists them, arriving 25 at a time
+  for (let n = 25; n <= all.length; n += 25) { g.messages['Outreach/Bounces'] = all.slice(0, n).reverse(); g.tick(); }
+  g.tick(); g.tick();
+  const ids = g.reported.map((s) => s.gmail_message_id);
+  if (ids.length !== 1200 || new Set(ids).size !== 1200) throw new Error(`${ids.length} reports for 1200 bounces (${new Set(ids).size} different) — repeats would trip the 3% halt`);
+  if (g.reported.some((s) => s.kind !== 'bounce' || !s.in_reply_to)) throw new Error('a bounce lost the id that matches it to a person');
+  g.messages.sent = [{ id: 'sent1', headers: [{ name: 'Message-Id', value: '<abc@mail.gmail.com>' }] }];
+  if (g.app.call('getRfcMessageId_', 'sent1') !== '<abc@mail.gmail.com>') throw new Error('a sent email\'s Message-Id was missed, so its bounce could never be matched');
+});
+
+check('a campaign is released on "no bounces" only if a bounce to its first emails could have been seen', () => {
+  const w = autoWorld_();
+  const id = w.start().id || w.camp().id;
+  const recipients = w.app.rows('Recipients').slice(0, 5);
+  w.app.insert('Queue', recipients.map((r, i) => ({ id: `first${i}`, campaign_id: id, recipient_id: r.id, sender_email: w.senders[0],
+    due_at_utc: new Date(), status: 'sent', sent_at: new Date(), sent_message_id: `<f${i}@mail.gmail.com>` })));
+  const health = () => w.app.call('canaryHealth_', w.camp());
+  const signals = (on) => w.app.call('updateRow_', 'Senders', w.senders[0], { capabilities: { signals: on } });
+  signals(false);
+  if (health().ok || !health().human) throw new Error('released without being able to see bounces: ' + JSON.stringify(health()));
+  signals(true);
+  if (!health().ok) throw new Error('a healthy, visible first batch was held: ' + JSON.stringify(health()));
+  w.app.call('updateRow_', 'Queue', 'first2', { sent_message_id: '' });
+  if (health().ok || !health().human) throw new Error('released although one first email could not be traced: ' + JSON.stringify(health()));
+  w.app.call('updateRow_', 'Queue', 'first2', { sent_message_id: '<f2@mail.gmail.com>' });
+  w.app.call('updateRow_', 'Recipients', recipients[0].id, { status: 'bounced' });
+  if (health().ok) throw new Error('released although a first email bounced');
+});
+
+/** Loads agent/Signals.gs for its pure helpers. */
 function loadAgentSignals_() {
   const ctx = {};
   vm.createContext(ctx);
@@ -2958,7 +3108,7 @@ check('open rate on Home/Campaigns: likely-read opens match the Results tab, aut
   const by = (id) => m.campaigns.find((c) => c.id === id).metrics.opens;
   const o = by('c1');
   if (o.state !== 'measured' || o.count !== 2 || o.any !== 3 || o.of !== 4 || o.pct !== 50) throw new Error('c1 opens wrong: ' + JSON.stringify(o));
-  if (o.via !== 'google') throw new Error('with no own tracking address configured the number must say it is counted via the Google address: ' + o.via);
+  if (o.via !== 'own') throw new Error('opens are counted via our own address now, so the tile must not carry the "via a Google address" caveat: ' + o.via);
   // the same number as the Results tab (same rule, same denominator)
   const r = app.call('campaignResults', 'c1');
   if (r.rates.humanOpenRate !== o.pct || r.totals.openedHumanUnique !== o.count || r.totals.openedUnique !== o.any) throw new Error('Home and Results disagree: ' + JSON.stringify({ home: o, results: r.rates }));
@@ -3000,6 +3150,76 @@ check('tracking relay listens when a process manager loads it from a wrapper (th
     for (let i = 0; i < 60 && !/listening on/.test(out); i++) await new Promise((r) => setTimeout(r, 50));
     if (!/listening on/.test(out)) throw new Error('loaded through a wrapper, the relay never started listening: ' + (out || '(no output)'));
   } finally { child.kill('SIGKILL'); }
+});
+
+
+check('open pixel: sent mail loads it from links.moveinsync.com, clicks still go through the gateway, and a wrong address is caught', () => {
+  const OWN = 'https://links.moveinsync.com/o.gif';
+  const id = '0123456789abcdef0123456789abcdef';
+  const config = readFileSync('shared/Config.gs', 'utf8');
+  const tracking = readFileSync('shared/Tracking.gs', 'utf8');
+  // Builds the email the way the sender does and returns what is wrong with it ('' = fine).
+  const problem = (cfgSrc) => {
+    const ctx = vm.createContext({ Utilities: { getUuid: () => 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' } });
+    vm.runInContext(cfgSrc, ctx); vm.runInContext(tracking, ctx);
+    const gw = vm.runInContext('CENTRAL_WEBAPP_URL', ctx);
+    const html = vm.runInContext(`applyTracking_('<body><a href="https://example.com/x">x</a></body>', '${id}', CENTRAL_WEBAPP_URL, `
+      + '{ trackOpens: true, trackClicks: true, pixelBaseUrl: pixelBaseUrl_() })', ctx);
+    const imgs = html.match(/<img\b[^>]*>/gi) || [];
+    if (imgs.length !== 1) return imgs.length + ' tracking images instead of one';
+    if (!imgs[0].includes(`src="${OWN}?px=${id}"`)) return 'the image is not loaded from ' + OWN + ': ' + imgs[0];
+    if (!html.includes(`href="${gw}?ln=${id}`)) return 'tracked links no longer go through the gateway';
+    return '';
+  };
+  const p = problem(config);
+  if (p) throw new Error(p);
+  // Broken on purpose: each of these must be caught, or the check above proves nothing.
+  const line = `const TRACKING_PIXEL_BASE = '${OWN}';`;
+  if (config.split(line).length !== 2) throw new Error('could not find the TRACKING_PIXEL_BASE line to break');
+  ['', 'http://links.moveinsync.com/o.gif', 'https://links.moveinsync.com', 'https://links.moveinsync.com/o.gif?x=1',
+    'https://links.moveinsync.com.example.com/o.gif', 'https://mis-outreach-pixel.moveinsync.com/o.gif'].forEach((bad) => {
+    if (!problem(config.replace(line, `const TRACKING_PIXEL_BASE = '${bad}';`))) throw new Error('a wrong tracking address was not caught: "' + bad + '"');
+  });
+  if (!/pixelBaseUrl:\s*pixelBaseUrl_\(\)/.test(stripComments_(readFileSync('agent/Sender.gs', 'utf8')))) throw new Error('the sender does not pass the tracking address when it builds the email');
+});
+
+
+check('deploy-all.sh checks everything before it changes anything, and only ever updates the three existing deployments', () => {
+  const script = readFileSync('scripts/deploy-all.sh', 'utf8');
+  const handoff = readFileSync('docs/HANDOFF.md', 'utf8');
+  const gatewayUrl = (readFileSync('shared/Config.gs', 'utf8').match(/const CENTRAL_WEBAPP_URL\s*=\s*'([^']+)'/) || [])[1] || '';
+  const problem = (src) => {
+    const code = src.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+    if (!/^set -euo pipefail$/m.test(code)) return 'does not stop on an error';
+    for (const [name, project] of [['GATEWAY_ID', 'gateway'], ['AGENT_ID', 'agent'], ['ADMIN_ID', 'admin']]) {
+      const id = (code.match(new RegExp(`^${name}="(AKfy[\\w-]+)"$`, 'm')) || [])[1];
+      const row = handoff.split('\n').find((l) => l.startsWith(`| **${project}/**`)) || '';
+      if (!id || !row.includes(`/s/${id}/exec`)) return `${name} is not the live ${project} deployment in docs/HANDOFF.md`;
+      if (project === 'gateway' && !gatewayUrl.includes(`/s/${id}/exec`)) return 'GATEWAY_ID is not the gateway the tool calls';
+    }
+    const deploys = code.match(/clasp deploy\b[^\n]*/g) || [];
+    if (!deploys.length || deploys.some((d) => !/--deploymentId "\$\(id_for "\$p"\)"/.test(d))) return 'a deploy without an existing deployment id would create a new URL';
+    const firstPush = code.indexOf('clasp push');
+    const gates = ['node test/qa.mjs', '"200 image/gif"', 'clasp list-deployments'].map((g) => code.indexOf(g));
+    if (firstPush < 0 || gates.some((g) => g < 0 || g > firstPush)) return 'something is pushed before the tests, the image check and the deployment check';
+    return '';
+  };
+  const p = problem(script);
+  if (p) throw new Error(p);
+  // Broken on purpose: each of these must be caught.
+  const broken = {
+    'no stop on error': script.replace('set -euo pipefail', 'set -u'),
+    'new deployment': script.replace('--deploymentId "$(id_for "$p")" ', ''),
+    'swapped ids': script.replace('AGENT_ID="AKfycbxP0', 'AGENT_ID="AKfycbyLM'),
+    'no tests': script.replace('node test/qa.mjs', 'true'),
+    'no image check': script.replace('"200 image/gif"', '"$answer"'),
+    'no deployment check': script.replace('clasp list-deployments', 'clasp --version'),
+    'push first': script.replace('# 1. Tests', '(cd admin && npx clasp push --force)'),
+  };
+  for (const [what, src] of Object.entries(broken)) {
+    if (src === script) throw new Error('could not break the script for: ' + what);
+    if (!problem(src)) throw new Error('not caught: ' + what);
+  }
 });
 
 await Promise.all(pendingChecks);

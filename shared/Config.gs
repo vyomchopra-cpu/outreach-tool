@@ -199,13 +199,14 @@ const TRACK_CLICKS = false;
  * which works but cannot serve an image: it returns an empty text body, so the
  * open is logged while the recipient's client holds a broken 1x1. Point this at
  * a host we control, on our own subdomain, to serve a real GIF — see
- * tracking-relay/README.md for the container that does it (behind links.moveinsync.com) and the one DNS record it needs.
+ * tracking-relay/README.md for the service that does it (in the company's internal-tools cluster, open to the internet
+ * because recipients' mail apps load the image).
  * Include the path, no query string:  'https://t.example.com/o.gif'
  *
  * Takes effect for sends made after it is changed; mail already delivered keeps
- * pointing where it pointed. Leave blank until the host answers a real fetch.
+ * pointing where it pointed. Set it back to '' to undo (opens then go via the Google address again).
  */
-const TRACKING_PIXEL_BASE = '';
+const TRACKING_PIXEL_BASE = 'https://links.moveinsync.com/o.gif';
 
 function pixelBaseUrl_() {
   return TRACKING_PIXEL_BASE || CENTRAL_WEBAPP_URL;

@@ -95,11 +95,12 @@ function runDiagnostics_() {
     value: (TRANSPORT_MODE === 'auto' ? (gmailApiOk ? 'advanced (auto)' : 'mailapp (auto — Gmail API unavailable)') : TRANSPORT_MODE),
   });
 
+  const signals = signalsStatus_();
   probes.push({
     name: 'Reply/bounce detection',
-    detail: 'Tier B signals — requires the Gmail API',
-    ok: gmailApiOk,
-    value: gmailApiOk ? 'available' : 'UNAVAILABLE — campaigns must stay single-touch (see docs/GCP_CONSTRAINT.md)',
+    detail: 'Needs the Gmail API, three labels with their filters, and an inbox check in the last hour',
+    ok: signals.ready,
+    value: signals.ready ? 'working' : 'NOT WORKING — ' + signals.why + '. Open ?repair=1 to set it up.',
   });
 
   return probes;
@@ -111,7 +112,7 @@ function currentCapabilities_() {
   return {
     transport: activeTransport_(),
     gmailApi: gmailApi,
-    signals: gmailApi,
+    signals: signalsStatus_().ready, // never just "the API answers" — see agent/Signals.gs
     providerQuota: remainingProviderQuota_(),
     agentVersion: AGENT_VERSION,
     checkedAt: new Date().toISOString(),

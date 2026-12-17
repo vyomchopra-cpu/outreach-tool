@@ -116,7 +116,9 @@ so a degraded agent is visible rather than inferred.
 
 ## If someone does get the permission later
 
-Nothing needs rewriting. Enable the Gmail API on the Cloud project, and:
+**Done on 17 Dec 2026.** One thing did need changing: creating labels needs the
+`gmail.labels` permission, which each sender allows once at `?repair=1`
+(`docs/SETUP_EXTERNAL.md` §2). With the API on:
 
 - `TRANSPORT_MODE = 'auto'` starts preferring the Gmail REST path on its own
 - Signal scanning resumes automatically

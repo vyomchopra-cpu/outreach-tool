@@ -3,7 +3,8 @@
  * high-level Gmail service (see README's hard rule against it, which pulls
  * full mailbox access). Every call authenticates with ScriptApp.getOAuthToken(),
  * scoped by appsscript.json to exactly gmail.send + gmail.settings.basic +
- * gmail.metadata. There is no code path here that can read a message body.
+ * gmail.metadata + gmail.labels (create and list labels, nothing in a message).
+ * There is no code path here that can read a message body.
  */
 
 const GMAIL_API_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -35,11 +36,13 @@ function sendMail_(opts) {
 /** Fetches just the RFC Message-ID header for a just-sent message, needed to match future replies (In-Reply-To). */
 function getRfcMessageId_(gmailMessageId) {
   const msg = gmailFetch_('/messages/' + gmailMessageId + '?format=metadata&metadataHeaders=Message-ID', 'get');
-  const header = (msg.payload && msg.payload.headers || []).find(function (h) { return h.name === 'Message-ID'; });
-  return header ? header.value : '';
+  return extractHeader_(msg.payload && msg.payload.headers, 'Message-ID');
 }
 
-// --- Labels & filters (gmail.settings.basic + a read-only label list, both Tier B) ---
+// --- Labels & filters ---
+// Creating a label needs gmail.labels: gmail.metadata can only list them, and
+// gmail.settings.basic covers filters, not labels. Without it every sender's
+// setup fails on the first label.
 
 function getOrCreateLabelId_(name) {
   const existing = gmailFetch_('/labels', 'get');
@@ -51,14 +54,22 @@ function getOrCreateLabelId_(name) {
   return created.id;
 }
 
+/** Is there already a filter with exactly these criteria that applies this label? */
+function hasFilterFor_(filters, criteria, labelId) {
+  return (filters || []).some(function (f) {
+    const c = f.criteria || {};
+    const keys = Object.keys(c).filter(function (k) { return c[k]; });
+    return keys.length === Object.keys(criteria).length
+      && keys.every(function (k) { return String(c[k]).trim().toLowerCase() === String(criteria[k]).toLowerCase(); })
+      && ((f.action && f.action.addLabelIds) || []).indexOf(labelId) !== -1;
+  });
+}
+
 function ensureFilter_(criteria, labelName, opts) {
   opts = opts || {};
   const labelId = getOrCreateLabelId_(labelName);
   const existing = gmailFetch_('/settings/filters', 'get');
-  const already = (existing.filter || []).some(function (f) {
-    return f.criteria && JSON.stringify(f.criteria) === JSON.stringify(criteria);
-  });
-  if (already) return;
+  if (hasFilterFor_(existing.filter, criteria, labelId)) return;
   gmailFetch_('/settings/filters', 'post', {
     criteria: criteria,
     action: {

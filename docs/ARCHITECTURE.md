@@ -181,7 +181,8 @@ this section originally described before the gateway split.
 
 ## 4. Reply routing without read access
 
-Handled entirely by Gmail, using `gmail.settings.basic`. We never read anything.
+Handled entirely by Gmail, using `gmail.labels` (create the three labels) and
+`gmail.settings.basic` (create the filters). We never read anything.
 
 Every campaign message carries a single, **fixed** `Reply-To: <exec>+o@moveinsync.com` —
 not a per-campaign tag. Gmail filter criteria match a literal `to:` string,

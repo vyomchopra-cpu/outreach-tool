@@ -44,13 +44,7 @@ function tick() {
     // Signals need the Gmail API. When it's unavailable the agent is still
     // fully functional for sending, so this is skipped quietly rather than
     // retried and logged as an error every five minutes forever.
-    if (gmailApiAvailable_()) {
-      try {
-        scanSignals_();
-      } catch (signalErr) {
-        Logger.log('scanSignals_ error: ' + signalErr.message);
-      }
-    }
+    runSignals_();
 
     recordTickOutcome_(true, '');
   } catch (e) {

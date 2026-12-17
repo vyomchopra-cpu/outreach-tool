@@ -12,7 +12,8 @@ onboarding email/deck should be built from — it is not itself that deck.
    see attachments, or see anything beyond the fact that a reply or bounce
    arrived. This isn't a promise we're asking you to trust — it's enforced
    by the Google permission scopes on the consent screen you're about to see.
-   Read them; they say `gmail.send`, not `gmail.readonly`.
+   Read them; they say `gmail.send`, not `gmail.readonly`. One of them,
+   `gmail.labels`, lets us add three labels to your Gmail; it covers labels only.
 3. **What we see on our side:** send counts, reply/bounce counts (never
    content), and the campaign content itself (since you approve every
    campaign before it sends under your name).

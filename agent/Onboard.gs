@@ -79,10 +79,18 @@ function unsubscribeAddress_() {
   return taggedOwnAddress_('unsub');
 }
 
+/** The one list of filters: what setup creates is exactly what signalsStatus_ later checks for. */
+function signalFilterSpecs_() {
+  return [
+    { label: 'Outreach/Replies', criteria: { to: replyToAddress_() } },
+    { label: 'Outreach/Bounces', criteria: { from: 'mailer-daemon@googlemail.com' } },
+    { label: 'Outreach/Unsubscribes', criteria: { to: unsubscribeAddress_() }, opts: { skipInbox: true } },
+  ];
+}
+
+/** Safe to run repeatedly: anything that already exists is left alone. */
 function ensureLabelsAndFilters_() {
-  ensureFilter_({ to: replyToAddress_() }, 'Outreach/Replies');
-  ensureFilter_({ from: 'mailer-daemon@googlemail.com' }, 'Outreach/Bounces');
-  ensureFilter_({ to: unsubscribeAddress_() }, 'Outreach/Unsubscribes', { skipInbox: true });
+  signalFilterSpecs_().forEach(function (s) { ensureFilter_(s.criteria, s.label, s.opts); });
 }
 
 /**

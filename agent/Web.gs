@@ -125,7 +125,7 @@ function doGet(e) {
     } catch (err) {
       msg = '<p style="color:#b93a31">Could not start it: ' + err.message + '</p>';
     }
-    return html_('<h3>Sending agent</h3>' + msg + '<p><a href="?whoami=1">Re-check</a></p>');
+    return html_('<h3>Sending agent</h3>' + msg + repairSignalsHtml_() + '<p><a href="?whoami=1">Re-check</a></p>');
   }
 
   if (p.diagnose === '1') {
@@ -172,6 +172,28 @@ function doGet(e) {
   return dash.evaluate()
     .setTitle('Sending from your account')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/**
+ * The reply/bounce half of ?repair=1. An account that approved before a
+ * permission was added is not asked for it again just by opening the page, so
+ * this hands over the link that asks for exactly what is missing.
+ */
+function repairSignalsHtml_() {
+  if (!gmailApiAvailable_()) return '';
+  try {
+    ensureLabelsAndFilters_();
+    return '<p style="color:#1c8558"><strong>Reply and bounce tracking is set up.</strong> '
+      + 'It starts with the next automatic check.</p>';
+  } catch (err) {
+    const auth = getAuthStatus();
+    const detail = String(err.message).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    return '<p style="color:#b93a31"><strong>Reply and bounce tracking is not set up yet.</strong></p>'
+      + (auth.authUrl
+        ? '<p><a href="' + auth.authUrl + '" target="_blank" rel="noopener">Allow the missing permission</a>, then reload '
+          + 'this page. It lets the tool add labels to your Gmail. It still cannot read your emails.</p>'
+        : '<p>Send this to whoever asked you to approve: <code>' + detail + '</code></p>');
+  }
 }
 
 /** Kept for reference: the old operator menu, reachable at ?menu=1 for anyone who wants it. */

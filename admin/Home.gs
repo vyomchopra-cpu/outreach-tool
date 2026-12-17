@@ -47,9 +47,21 @@ function homeNotices_(caps) {
   return n;
 }
 
-function campaignMetrics_(campaign, recipients, sentCount, sendersByEmail, now, tracking) {
+/**
+ * The share of these sent emails whose reply or bounce could be matched to a
+ * person. Matching uses the Message-ID recorded at send time, and anything sent
+ * without the Gmail API has none: a bounce to it can never show up here.
+ */
+function traceableShare_(sentRows) {
+  if (!sentRows.length) return 1;
+  return sentRows.filter(function (q) { return !!q.sent_message_id; }).length / sentRows.length;
+}
+
+function campaignMetrics_(campaign, recipients, sentRows, sendersByEmail, now, tracking) {
+  const sentCount = sentRows.length;
   const pool = String(campaign.sender_pool || '').split(',').filter(Boolean);
-  const signalsOn = pool.length > 0 && pool.every(function (e) {
+  const traceable = traceableShare_(sentRows) >= 0.95; // a rare failed ID lookup must not blank a whole campaign
+  const signalsOn = traceable && pool.length > 0 && pool.every(function (e) {
     const s = sendersByEmail[e];
     return s && s.capabilities && s.capabilities.signals === true;
   });
@@ -140,7 +152,8 @@ function buildHomeModel_(now, onlyFor) {
   const campaignRows = campaigns.map(function (c) {
     const mine = recipients.filter(function (r) { return r.campaign_id === c.id; });
     const rows = queue.filter(function (q) { return q.campaign_id === c.id; });
-    const sent = rows.filter(function (q) { return q.status === 'sent'; }).length;
+    const sentRows = rows.filter(function (q) { return q.status === 'sent'; });
+    const sent = sentRows.length;
     const pending = rows.filter(function (q) { return q.status === 'pending' || q.status === 'claimed'; });
     const left = mine.filter(function (r) { return r.status === 'queued' || r.status === 'scheduled'; }).length;
     const lastDue = pending.reduce(function (m, q) { const t = new Date(q.due_at_utc).getTime(); return t > m ? t : m; }, 0);
@@ -150,7 +163,7 @@ function buildHomeModel_(now, onlyFor) {
       id: c.id, name: c.name, status: c.status, statusLabel: STATUS_LABELS[c.status] || c.status, note: c.auto_note || '',
       people: mine.length, sent: sent, left: left, finishesOn: lastDue ? new Date(lastDue).toISOString().slice(0, 10) : '',
       requester: requesterOf_(c), runner: runnerOf_(c), senders: pool,
-      metrics: campaignMetrics_(c, mine, sent, sendersByEmail, now, tracking.filter(function (t) { return t.campaign_id === c.id; })),
+      metrics: campaignMetrics_(c, mine, sentRows, sendersByEmail, now, tracking.filter(function (t) { return t.campaign_id === c.id; })),
       problemCount: problems.length, problem: problems.length > 0,
       active: ISSUE_ACTIVE_CAMPAIGN_STATUSES.indexOf(c.status) !== -1,
     };
