@@ -67,7 +67,7 @@
           h += line('block', s.unverified + ' addresses haven\'t been checked yet. A campaign can\'t start on this list until they are.');
           action = '<button id="lsVerify" class="tiny">Check addresses</button><span id="lsVerifyMsg" class="msg" style="margin-left:10px"></span> ';
         } else if (!s.verificationOn) {
-          h += line('warn', 'Addresses can\'t be checked yet — no checking service is switched on, so some may bounce. An admin adds the key under Admin → Settings.');
+          h += line('warn', 'Address checking is switched off for now, so some may bounce. You can still send to this list.');
         } else {
           h += line('ok', 'All addresses were checked');
         }

@@ -14,6 +14,18 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
+## [0.22.1] — 2026-12-17 (built, not yet deployed)
+
+### Changed
+- **Address checking is held back.** The checking service (Reoon) was refusing every request, so nothing was being checked and
+  lists were being marked with an error. Until it is fixed the tool acts as if there is no checking service: a list is never
+  blocked for being unchecked, and nothing is sent to the service. Bounces are still watched after sending: the first five go
+  out first, and a sender is paused if too many come back.
+- **An admin can change how many emails a day one sender may send.** Admin → Health → "change daily limit" beside a sender.
+  Any whole number from 1 to 200; leave it empty to go back to the normal ramp (10, then 15, then 20 a day). Only an admin can
+  do it, and who changed what is recorded. It applies to campaigns started afterwards. A raised sender is still paced: at most
+  three emails per check-in, with a pause between them.
+
 ## [0.22.0] — 2026-12-17
 
 ### Added

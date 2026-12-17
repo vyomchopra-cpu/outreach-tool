@@ -27,8 +27,10 @@ function capForSenderToday_(rampStartDate, now, ramp, override) {
   const daysSince = Math.floor((now - new Date(rampStartDate)) / (24 * 60 * 60 * 1000));
   let cap = ramp[0].cap;
   ramp.forEach(function (tier) { if (daysSince >= tier.afterDays) cap = tier.cap; });
-  const ceiling = ramp[ramp.length - 1].cap;
-  if (override != null) cap = Math.min(override, ceiling);
+  // An admin's own limit for this sender wins over the ramp, up or down, but never above the hard maximum.
+  // Anything that is not a whole number of at least 1 (a blank cell, a typo in the Sheet) is ignored.
+  const n = Math.floor(Number(override));
+  if (override != null && override !== '' && n >= 1) cap = Math.min(n, GOVERNANCE.maxDailyCapOverride);
   return cap;
 }
 

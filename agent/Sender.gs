@@ -39,7 +39,13 @@ function tick() {
     flushUnreportedSends_(email, secret);
 
     const jobs = callCentral_('pollDueJobs', [email, secret]);
-    jobs.forEach(function (job) { processJob_(email, secret, job); });
+    // More than one prospect email in a check-in only happens for a sender whose daily limit an admin has raised.
+    // They are not sent back to back: 25-50 seconds between them, so even then nothing leaves as a burst.
+    let prospectsDone = 0;
+    jobs.forEach(function (job) {
+      if (!job.skipSendWindow && prospectsDone++ > 0) Utilities.sleep(25000 + Math.floor(Math.random() * 25000));
+      processJob_(email, secret, job);
+    });
 
     // Signals need the Gmail API. When it's unavailable the agent is still
     // fully functional for sending, so this is skipped quietly rather than

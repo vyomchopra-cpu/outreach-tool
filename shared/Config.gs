@@ -30,6 +30,12 @@ const GOVERNANCE = {
   // time instead of leaving in a burst.
   maxProspectSendsPerPoll: 1,
   minSendGapMinutes: 4,
+  // The ramp (10 -> 15 -> 20 a day) is what a sender gets by default. Only an admin can set a different daily
+  // limit for one sender (Senders.daily_cap_override), and never above this.
+  maxDailyCapOverride: 200,
+  // About how many check-ins a sender's app makes in one 9-5 window, with slack for missed ones. A sender whose
+  // daily limit is above this is handed more than one email per check-in, or the day's limit could never be reached.
+  checkInsPerWindow: 80,
   complaintRateHaltPct: 0.1,
   agentStaleMinutes: 30,
   seedSendMaxAgeHours: 24,
@@ -170,6 +176,14 @@ const ADMIN_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbzkVMxLpWszLRq
  */
 const REOON_API_KEY = '';
 const REOON_MODE = 'quick';
+/**
+ * Address checking is HELD BACK (2026-12-17): every check was coming back from Reoon as HTTP 403 (key or plan), so
+ * nothing was being verified and lists were being stamped `error_http_403`. While this is false the tool behaves as
+ * if no checking service exists: no list is blocked for being unchecked, nothing is sent to Reoon, and a saved key
+ * is left alone. Bounces are still watched after sending (the first-five soak and the per-sender bounce pause).
+ * Set to true once a check on a known-good address comes back clean.
+ */
+const REOON_ENABLED = false;
 
 /**
  * Open and click tracking.
@@ -240,7 +254,7 @@ function campaignTracking_(campaign) {
 /** An "open" faster than this after sending is almost certainly a prefetch, not a person. */
 const OPEN_MACHINE_WINDOW_SEC = 10;
 
-const AGENT_VERSION = '0.22.0'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
+const AGENT_VERSION = '0.22.1'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
 
 /**
  * Synthetic queue rows and the throwaway campaign status that go with them.

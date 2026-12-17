@@ -474,9 +474,11 @@ function lastProspectSentAt_(senderRow) {
 }
 
 /** How many prospect emails one check-in may be handed: none inside the minimum gap, otherwise the per-check-in limit. */
-function pacedHandout_(lastSentMs, now) {
+function pacedHandout_(lastSentMs, now, capToday) {
   if (lastSentMs && (now.getTime() - lastSentMs) < GOVERNANCE.minSendGapMinutes * 60000) return 0;
-  return GOVERNANCE.maxProspectSendsPerPoll;
+  // One per check-in covers the normal limits (up to 20 a day) many times over. A sender an admin has raised
+  // (up to 200 a day) is handed 2 or 3, which the sender's app then sends with a pause between them.
+  return Math.max(GOVERNANCE.maxProspectSendsPerPoll, Math.ceil((Number(capToday) || 0) / GOVERNANCE.checkInsPerWindow));
 }
 
 /**
@@ -500,7 +502,7 @@ function pollDueJobs(email, secret) {
   // slots were already in the past, every overdue email used to be handed over in a single poll and left seconds
   // apart (the first live test sent six in 19 seconds). So one check-in is handed only a few prospect emails, and
   // none at all if this sender's last one went out too recently. The rest stay pending for the next check-ins.
-  const prospectLimit = Math.min(allowance, pacedHandout_(lastProspectSentAt_(sender), now));
+  const prospectLimit = Math.min(allowance, pacedHandout_(lastProspectSentAt_(sender), now, capToday));
   const due = readRows_('Queue', function (q) {
     return q.sender_email === email && q.status === 'pending' && new Date(q.due_at_utc) <= now;
   }).sort(function (a, b) { return new Date(a.due_at_utc) - new Date(b.due_at_utc); });
