@@ -37,6 +37,11 @@ belongs in the commit message and the file it touched, not here.
   used it, and the invite message now lists what Google's screen will ask for.
 
 ### Fixed
+- **A campaign started in the afternoon scheduled its first emails into the morning.** They showed as "more than an hour late" at once and all went out in one
+  burst. Today's sends are now spread over what is left of today's window, or start the next business day.
+- **Approving counted as the sender app checking in**, so a campaign sent its test email to an app that never ran. Only the app's own check-in counts now, and the
+  campaign says "queued" and warns after 30 minutes if nothing happens.
+- **The stuck-sender alert told the admin to use a restart link they were not given.** It now includes the sender's link to pass on.
 - **The invite link asked for approval again every time it was opened.** After someone had approved, opening the same link showed the
   "Approve sending from your account?" question again, saying nothing had been authorized. It now says "You've already approved this",
   shows until when, and offers to stop it. A declined, stopped or ended request says so instead of asking.

@@ -84,20 +84,22 @@ anamika.sinha@moveinsync.com**), to prove the flow on someone else's ID. Switchi
   release: automatic only if >=95% of the list is verified safe (signals are off), otherwise the page says "Needs a person" and Vyom releases the rest by hand.
 - The Sheet is `SHEET_ID` in `admin/Store.gs`. The Google Sheets connector's get_values worked (it failed twice, then succeeded). Do not read `Senders` column I
   (secret_hash). Campaigns, Queue, Senders, Suppression, Control, Events are the useful tabs.
-- A "5 emails more than an hour late" alert email arrived at 15:14 IST. **It is a false alarm** (see finding 1), not a dead app.
+- **Correction (09:52 UTC check):** the "5 emails more than an hour late" alert was only partly a false alarm. The slots really were in the past (finding 1, now
+  fixed in code), BUT Anamika's sender app has checked in only once, at 09:40:38 UTC, which was her manual `?tick=1` run (her row had a blank agent_version before that).
+  Her 5-minute timer has never fired, so the five emails stay pending. **She must open `<agent url>?repair=1` (domain form
+  `https://script.google.com/a/macros/moveinsync.com/s/<AGENT_ID>/exec?repair=1`) and click "Start it now", then `?tick=1` once to send them.** Re-check Senders.last_heartbeat
+  afterwards: it must advance every ~5 minutes.
 - `vyom2724@gmail.com` is still an active Senders row (expires 2026-12-25) until revoked in Admin → Access → "stop".
 
-### Found in live testing, NOT fixed yet (each wants a test that fails on today's code)
-1. **Mid-day launch schedules sends in the past.** `planForSender_` (`admin/Schedule.gs`) anchors on "now" only when `interval_minutes` is set; otherwise
-   `jitteredSlotMinutes_` slots start from 09:00 local. Test_1 was launched at 15:14 IST, so its slots were 10:02–13:32 IST. Consequences: (a) the
-   `queue_backlog` detector (`admin/Issues.gs`, MONITOR_WINDOW_MIN = 60) fires the instant the batch is scheduled; (b) `pollDueJobs` hands every overdue row to
-   the agent at once, and the agent has no spacing between sends (only a retry sleep in `agent/CentralClient.gs`), so the batch goes out in a burst, defeating the
-   "slowly, jittered" design. Fix: for today's slots, start no earlier than now (as the interval branch already does) and spread over what remains of the window.
-2. **Approval counts as a check-in.** `approveDelegation` stamps `last_heartbeat`, so `senderState_.stale` is false for 30 minutes after approval even if the app never
-   ran; the campaign then started the test email against a dead app. The "Test emails sent from N sender(s)" note really means queued, and the "is each sender's
-   app running?" warning waits 2 hours (AUTO_SEED_WAIT_MINUTES). Fix: do not stamp last_heartbeat at approval; word the note "queued"; shorten the wait.
-3. The alert email's restart text links to the admin console URL, not the sender's own restart link.
-4. Anamika's `signals=false` with the Gmail API reachable: find out which probe fails on her Diagnostics page (labels, filters, or "an inbox check in the last hour").
+### Found in live testing: fixed in branch `live-test-fixes` (PR #4), **not merged or deployed yet**
+1. Mid-day launches scheduled into the past: `dueAtNotInPast_` (`shared/Schedule.gs`) squeezes today's slots into the rest of today's window, or moves them to the
+   next business day; used by `planForSender_` when no fixed interval is set.
+2. Approval no longer stamps `last_heartbeat` (`approveDelegation`, gateway); the test-email note says "queued"; `AUTO_SEED_WAIT_MINUTES` is 30, not 120.
+3. A stuck-sender alert email now gives the admin the sender's restart link to pass on, not only the console link.
+4. Anamika's `signals=false`: not a bug beyond ordering. The agent reports capabilities in the heartbeat BEFORE it runs its inbox scan, so the first tick of any new sender
+   always says false and the next tick says true. Hers did not tick again because her timer is not running (see the correction above). Nothing to change in code.
+Tests: four new checks in `test/qa.mjs` (189 pass), each failing against the old code.
+Remaining idea, not done: a sender whose app has checked in once but whose timer never fires is only flagged after 30 minutes of silence; a faster "checked in once, never since" signal would catch it earlier.
 Earlier fixed in this session and deployed: invite link now says "already approved" instead of asking again (PR #3, merged `5499b96`, gateway @37, agent @44, console @51).
 
 ## What is still open (after the 2026-12-17 deploy)
