@@ -6,7 +6,7 @@ this file described the first build and one IT blocker; that is long resolved, s
 ## One-line status
 The tool is built, deployed and in pilot (version 0.21.0, released 2026-12-15). A QA pass plus a CTO-lens review (the "Akash review")
 found gaps. **PR #1 is merged (`f8d1f32`) and the three Apps Script projects were redeployed on 2026-12-17** to their existing
-deployment ids: gateway @37, agent @44, console @51 (the last redeploy, 2026-12-17, shipped PR #3: the invite link now says "already approved" instead of asking again). **The pixel relay container (`tracking-relay/`) has NOT been redeployed**: its owner must do it
+deployment ids: gateway @38, agent @45, console @52 (the last redeploy, 2026-12-17, shipped PR #4: no scheduling into the past, approval is not a check-in, alert email carries the restart link; PR #3 earlier: the invite link says "already approved"). **The pixel relay container (`tracking-relay/`) has NOT been redeployed**: its owner must do it
 to get the 400 fix, and until then `GET //` can still crash the live relay (do not probe it that way).
 
 ## Where the work is
@@ -101,6 +101,22 @@ anamika.sinha@moveinsync.com**), to prove the flow on someone else's ID. Switchi
 Tests: four new checks in `test/qa.mjs` (189 pass), each failing against the old code.
 Remaining idea, not done: a sender whose app has checked in once but whose timer never fires is only flagged after 30 minutes of silence; a faster "checked in once, never since" signal would catch it earlier.
 Earlier fixed in this session and deployed: invite link now says "already approved" instead of asking again (PR #3, merged `5499b96`, gateway @37, agent @44, console @51).
+
+## Update, 2026-12-17 10:01 UTC (15:31 IST) — read this first
+**State of Test_1 (`c1e088cac`):** status `running` (released 09:53:03 UTC), all 6 prospect rows still `pending` in Queue (their due times are in the past because they were scheduled before the
+fix in PR #4 was deployed), 0 sent. **Anamika's `Senders.last_heartbeat` is still 09:40:38 UTC (her one manual `?tick=1`).** Her 5-minute timer has never fired, so nothing sends.
+Next real-world step (hers, not code): open the agent link while signed in as herself, first with `?tick=1` (runs one poll in the browser: sends the 6, or shows the error), then `?repair=1`
+"Start it now" (installs the timer), and confirm `last_heartbeat` then advances every ~5 minutes. Her `?whoami=1` page shows whether a timer exists and what the last tick said. Replies/bounces
+stay "can't see yet" until her second automatic check-in (the first tick of any sender reports signals=false). Test emails (seed) carry no tracking, so opens/replies on them are not counted.
+
+**Open work, in branch `restart-checks-in` (commit `8fbe59e`, PR #5), NOT merged, NOT deployed:** `?repair=1` now also runs one check (`checkNowHtml_` in `agent/Web.gs`, shared with `?tick=1`), so a
+restart reports in and sends at once, and the stuck-sender alert text says so. 190 checks pass; the new check fails on old code.
+**Decided but NOT built yet (the user asked "can we fix this in the backend so it is seamless?"):** make the approval page itself install the timer, verify it exists, and run the first check
+right there, showing "Working" or the exact failure (`approveDelegationFromPage`, `agent/Approve.gs`, plus `agent/ui/Approve.html`). Root cause of Anamika's missing timer is unknown; ask her for her `?whoami=1` page.
+**Why it cannot be fully backend:** sending from someone's Gmail needs code running in their account. The only alternative is one service account with domain-wide delegation, which `docs/ARCHITECTURE.md`
+rejects on purpose, and the Google Cloud access it needs is blocked by company policy (`docs/GCP_CONSTRAINT.md`).
+Other small ideas not built: an alert wording/clear for "restarted, waiting for next check-in"; a faster "checked in once, never since" signal than the 30-minute stale rule.
+Latest user message was about to switch Claude accounts; the next assistant should start from this section, then `## Live state` below.
 
 ## What is still open (after the 2026-12-17 deploy)
 1. Relay: whoever owns the platform behind `links.moveinsync.com` redeploys `tracking-relay/` (see `tracking-relay/README.md`).

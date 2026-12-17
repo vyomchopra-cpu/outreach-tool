@@ -56,13 +56,7 @@ function doGet(e) {
    * the console.
    */
   if (p.tick === '1') {
-    tick();
-    const after = lastTickStatus_();
-    return html_('<h3>Check run</h3>'
-      + (after.ok
-        ? '<p style="color:#1c8558"><strong>Worked.</strong> Your agent reached the system and reported in.</p>'
-        : '<p style="color:#b93a31"><strong>Failed:</strong> ' + (after.error || 'no detail recorded') + '</p>')
-      + '<p><a href="?whoami=1">Back to the account check</a></p>');
+    return html_('<h3>Check run</h3>' + checkNowHtml_() + '<p><a href="?whoami=1">Back to the account check</a></p>');
   }
 
   /**
@@ -119,7 +113,7 @@ function doGet(e) {
       const n = countMyTickTriggers_();
       msg = n
         ? '<p style="color:#1c8558"><strong>Started.</strong> Your agent now checks for work every '
-          + AGENT_POLL_MINUTES + ' minute(s). Nothing else to do.</p>'
+          + AGENT_POLL_MINUTES + ' minute(s). Nothing else to do.</p>' + checkNowHtml_()
         : '<p style="color:#b93a31">Setup reported success but no trigger exists afterwards. '
           + 'Send this page to whoever asked you to approve.</p>';
     } catch (err) {
@@ -172,6 +166,18 @@ function doGet(e) {
   return dash.evaluate()
     .setTitle('Sending from your account')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/**
+ * Runs one poll right now, in the browser, and says what happened. It reports in to the system and sends whatever is due, so it is also what
+ * clears a "stuck" alert at once instead of leaving it up until the timer next fires. Shared by ?tick=1 and the restart page.
+ */
+function checkNowHtml_() {
+  tick();
+  const after = lastTickStatus_();
+  return after.ok
+    ? '<p style="color:#1c8558"><strong>Worked.</strong> Your agent reached the system, reported in, and sent anything that was due.</p>'
+    : '<p style="color:#b93a31"><strong>Failed:</strong> ' + (after.error || 'no detail recorded') + '</p>';
 }
 
 /**
