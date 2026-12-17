@@ -660,6 +660,30 @@ function findRecipientByRfcMessageId_(rfcMessageId) {
 }
 
 /**
+ * Who a reply is from. In-Reply-To is tried first. It misses when the person answered the test copy of the campaign
+ * (a seed row has no Recipients row), answered from a mail client that drops the header, or wrote a fresh email to the
+ * Reply-To address. So the fallback is the From address: the newest email this sender sent to that address. That is
+ * safe because the Reply-To address (name+o@) is used for nothing but campaign mail, so anything arriving there from
+ * a person we emailed is an answer to it.
+ */
+function findRecipientForReply_(senderEmail, sig) {
+  const byId = findRecipientByRfcMessageId_(sig.in_reply_to);
+  if (byId) return byId;
+  const from = String(sig.from_header || '').trim().toLowerCase();
+  if (!from) return null;
+  const people = {};
+  readRows_('Recipients', function (r) { return String(r.email).trim().toLowerCase() === from; })
+    .forEach(function (r) { people[r.id] = r; });
+  let newest = null;
+  readRows_('Queue', function (q) {
+    return q.sender_email === senderEmail && q.status === 'sent' && q.sent_at && !!people[q.recipient_id];
+  }).forEach(function (q) {
+    if (!newest || new Date(q.sent_at).getTime() > new Date(newest.sent_at).getTime()) newest = q;
+  });
+  return newest ? people[newest.recipient_id] : null;
+}
+
+/**
  * How many of this sender's recent mail bounced. A bounce comes back hours after the send, often the next morning, so a
  * "today's bounces over today's sends" ratio is wrong both ways: it misses the overnight bounce and it blames a quiet
  * day. This looks at the last GOVERNANCE.bounceWindowDays days, and at nothing older than the last time a person resumed
@@ -722,7 +746,7 @@ function retireRecipient_(recipient, status, suppressionReason, source, cancelRe
 function reportSignals(email, secret, signals) {
   requireSender_(email, secret);
   (signals || []).forEach(function (sig) {
-    const recipient = findRecipientByRfcMessageId_(sig.in_reply_to);
+    const recipient = sig.kind === 'reply' ? findRecipientForReply_(email, sig) : findRecipientByRfcMessageId_(sig.in_reply_to);
     appendRow_('Signals', {
       ts: new Date(),
       sender_email: email,

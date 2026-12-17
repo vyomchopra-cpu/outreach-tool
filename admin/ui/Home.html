@@ -88,6 +88,13 @@
         const note = kind === 'bounces' ? 'The limit is ' + m.limit + '%, but we can\'t check it yet' : 'Check the sender\'s inbox';
         return '<div class="metric na"><div class="m-label">' + label + '</div><div class="m-val">' + msg + '</div><div class="m-note">' + note + '</div></div>';
       }
+      if (m.stale) {
+        // The sender's app has stopped looking at the inbox: a count is "at least", and a 0 is not shown as 0%.
+        const what = kind === 'replies' ? 'replied' : 'bounced';
+        return '<div class="metric' + (kind === 'bounces' && m.over ? ' bad' : ' na') + '"><div class="m-label">' + label + '</div><div class="m-val">' + (m.count ? m.pct + '%' : 'Not up to date') + '</div>'
+          + '<div class="m-note">' + (m.count ? 'at least ' + m.count + ' of ' + m.of + ' ' + what + ' · ' : '') + esc(m.stale.who) + '\'s inbox '
+          + (m.stale.since ? 'was last checked ' + esc(m.stale.since) : 'has never been checked') + '</div></div>';
+      }
       const over = kind === 'bounces' && m.over;
       return '<div class="metric' + (over ? ' bad' : '') + '"><div class="m-label">' + label + '</div><div class="m-val">' + m.pct + '%</div>'
         + '<div class="m-note">' + m.count + ' of ' + m.of + (kind === 'bounces' ? ' · limit ' + m.limit + '%' : ' replied') + '</div></div>';

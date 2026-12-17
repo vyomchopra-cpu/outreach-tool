@@ -224,11 +224,3 @@ function sendWindowText_(value) {
   if (Math.floor(start) !== start || Math.floor(end) !== end || start < 0 || end > 24 || start >= end) return '';
   return start + ':00-' + end + ':00';
 }
-
-/**
- * True once today's sending hours are (all but) over in that time zone. Scheduling then starts from the next working
- * day. Without this, today's share and tomorrow's share were both placed on tomorrow: twice the daily number on one day.
- */
-function sendingOverForToday_(now, timeZone, sendWindow, formatInZone) {
-  return localMinutes_(now, timeZone, formatInZone) >= sendWindow.endHour * 60 - 15;
-}

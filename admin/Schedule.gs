@@ -49,6 +49,21 @@ function planForSender_(campaign, senderEmail, recipients, queuedForCampaign) {
     const nowLocal = localMinutes_(new Date(), timeZone, formatInZoneViaUtilities_);
     return Math.max(0, nowLocal - win.startHour * 60);
   };
+  /**
+   * Is today's window (nearly) over in this time zone? Then the plan starts on the next business day, and EVERY day
+   * moves with it. dueAtNotInPast_ used to move only today's slots to tomorrow, on top of the slots already planned
+   * for tomorrow: a campaign started after about 16:40 put two days of email (40) on one day.
+   */
+  const startShift = {};
+  const startShiftFor_ = function (timeZone) {
+    if (interval) return 0;
+    if (!(timeZone in startShift)) {
+      const today = businessDayOffset_(new Date(), 0);
+      const dayEnd = dueAtUtcForSlot_(today, win.startHour, windowMinutes, timeZone, formatInZoneViaUtilities_).getTime();
+      startShift[timeZone] = Date.now() + 3 * 60000 >= dayEnd - 15 * 60000 ? 1 : 0; // the same test as dueAtNotInPast_
+    }
+    return startShift[timeZone];
+  };
   const queueRows = [];
   let lastDue = null;
   recipients.forEach(function (recipient, idx) {
@@ -58,14 +73,9 @@ function planForSender_(campaign, senderEmail, recipients, queuedForCampaign) {
     if (!timeZone) {
       throw new Error('No timezone available for recipient ' + recipient.email + ' (tz_mode=' + campaign.tz_mode + ')');
     }
-    // Launched on a working day after its sending hours have ended: day one is the next working day, not a second
-    // helping on top of it.
-    const today = new Date();
-    const late = isBusinessDay_(today) && sendingOverForToday_(today, timeZone, win, formatInZoneViaUtilities_) ? 1 : 0;
-    const dayOffset = slot.dayOffset + late;
-    const sendDate = businessDayOffset_(today, dayOffset);
+    const sendDate = businessDayOffset_(new Date(), slot.dayOffset + startShiftFor_(timeZone));
     const minuteOffset = interval
-      ? fixedIntervalMinutes_(slot.slotIndex, interval, anchorFor_(dayOffset, timeZone))
+      ? fixedIntervalMinutes_(slot.slotIndex, interval, anchorFor_(slot.dayOffset, timeZone))
       : jitteredSlotMinutes_(slot.slotIndex, windowMinutes, slot.capThatDay, 0.4);
     // A fixed interval already anchors on "now" above; the spread-out default must not schedule into the past either.
     const dueAt = interval

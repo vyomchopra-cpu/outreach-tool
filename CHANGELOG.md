@@ -14,7 +14,7 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
-## [0.25.0] — 2026-12-17 (not deployed yet)
+## [0.25.0] — 2026-12-17
 
 ### Added
 - **Sending hours per campaign (admins).** Under Advanced on the Message step, "Send from" and "Until" set the hours a
@@ -25,10 +25,22 @@ belongs in the commit message and the file it touched, not here.
   than 4 minutes apart. Either way one email goes at a time, never a batch, and the sender's daily limit still applies.
 
 ### Fixed
-- **A campaign started after the day's sending hours no longer puts two days of email on the next day.** Today's share
-  used to be moved onto tomorrow, on top of tomorrow's own. Day one is now the next working day.
 - **A release can no longer shift the columns of rows already in the Sheet.** 0.24.0 added a column in the middle of the
   campaign table, and a live send failed with "The attachment is incomplete". A test now allows new columns only at the end.
+
+## [0.24.1] — 2026-12-17 (deployed: gateway @43, agent @50, console @57)
+
+### Fixed
+- **A reply is counted even when it does not answer the campaign email itself.** A reply used to be matched to a person
+  only when it answered the exact email the campaign sent them. A reply to the test copy of the campaign, a reply from a
+  mail program that leaves that link out, or a new email written to the reply address was seen but counted against
+  nobody. Such a reply is now matched by who it is from: the latest email that sender sent to that address.
+- **Home no longer shows "0% replied" when nobody is looking at the inbox.** Replies and bounces are found by the
+  sender's own app. When that app has stopped checking in, the Replies and Bounces tiles now say "Not up to date" (or
+  "at least 2 of 6"), with whose inbox it is and when it was last checked, in place of a plain number.
+- **A campaign started late in the day no longer puts two days of email on one day.** Started after about 16:40, the
+  emails meant for today were moved to the next working day, on top of the ones already planned for that day (40 for
+  one sender where the limit is 20). The whole plan now starts on the next working day and every later day moves with it.
 
 ## [0.24.0] — 2026-12-17 (deployed: gateway @42, agent @49, console @56)
 
