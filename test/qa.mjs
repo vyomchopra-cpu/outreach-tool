@@ -3842,6 +3842,141 @@ check('SIMULATION at the raised limit: 400 emails over two senders at 200 a day 
   console.log(`      simulated: 400 people, 2 senders at 200 a day, ${days.length} working day(s), most in a day per sender ${worst}, most per check-in per sender ${Math.max(...perTick) / 2}`);
 });
 
+// ---- attachments -----------------------------------------------------------------------------------------------
+const PDF_BYTES_ = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from(Array.from({ length: 120000 }, (_, i) => (i * 31 + 7) % 256))]);
+const pdf_ = (name = 'Commute brochure.pdf') => ({ name, base64: PDF_BYTES_.toString('base64') });
+
+check('attachment: only safe kinds of file, up to 2 MB, and a refusal leaves no half-made campaign behind', () => {
+  const w = autoWorld_();
+  const big = { name: 'deck.pdf', base64: Buffer.alloc(2 * 1024 * 1024 + 1, 1).toString('base64') };
+  [[{ name: 'setup.exe', base64: 'TVqQ' }, /can't be attached/, 'a program'],
+    [{ name: 'macro.docm', base64: 'TVqQ' }, /can't be attached/, 'a macro document'],
+    [{ name: 'page.html', base64: 'PGI+' }, /can't be attached/, 'a web page'],
+    [{ name: 'noext', base64: 'TVqQ' }, /can't be attached/, 'a file with no ending'],
+    [{ name: 'a.pdf', base64: '' }, /is empty/, 'an empty file'],
+    [{ name: 'a.pdf', base64: 'not base64 !!' }, /did not upload properly/, 'a damaged upload'],
+    [big, /most that can be attached is 2 MB/, 'a file over 2 MB'],
+  ].forEach(([att, re, what]) => expectErr_(() => w.start({ attachment: att }), re, 'attaching ' + what));
+  if (w.app.rows('Campaigns').length !== 0) throw new Error('a refused attachment left a campaign behind');
+  // names are cleaned: no folder path, no quotes, no line breaks that could smuggle a mail header
+  const clean = w.app.call('attachmentCleanName_', 'C:\\evil\\"x"\r\nBcc: a@b.c.pdf');
+  if (/[\r\n"\\/]/.test(clean) || !/\.pdf$/.test(clean)) throw new Error('name not cleaned: ' + JSON.stringify(clean));
+  // the type comes from our own list, never from what the browser said
+  if (w.app.call('attachmentMimeType_', 'Q3.XLSX') !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') throw new Error('xlsx type');
+});
+
+check('attachment: saved with the campaign in cell-sized pieces, shown to the approving sender, and handed only to a sender on that campaign', () => {
+  const tables = new Map();
+  const senders = [ADMIN_USER, 'asha@moveinsync.com'];
+  const app = createFakeApps({ user: senders[0], tables });
+  const gw = createFakeApps({ project: 'gateway', tables });
+  app.bootstrap();
+  [...senders, 'outsider@moveinsync.com'].forEach((email, i) => {
+    app.insert('Senders', [{ email, display_name: 'S' + i, status: 'active', ramp_start_date: new Date(Date.now() - 30 * 864e5), timezone: 'Asia/Kolkata',
+      last_heartbeat: new Date(), sends_expire_at: '', capabilities: { signals: false }, secret_hash: gw.call('sha256Hex_', 'k') }]);
+    app.insert('Delegations', [{ id: 'dg' + i, requested_by: senders[0], delegator_email: email, status: 'approved', approval_mode: 'per_campaign', days_requested: 14, days_approved: 14 }]);
+  });
+  const list = app.call('createListFromCsv', 'L', 'Email,First Name\n' + Array.from({ length: 6 }, (_, i) => `p${i}@example.com,P${i}`).join('\n'), 'l.csv');
+  const input = { name: 'With a file', subject: 'Hi {{firstName}}', preheader: 'p', bodySource: AUTO_BODY, senderPool: senders, listId: list.id, tzMode: 'sender', attachment: pdf_() };
+  const r = app.call('startAutoCampaign', input);
+  if (!r.started) throw new Error('did not start: ' + JSON.stringify(r).slice(0, 300));
+  const camp = app.rows('Campaigns')[0];
+  if (camp.attachment_name !== 'Commute brochure.pdf' || Number(camp.attachment_bytes) !== PDF_BYTES_.length) throw new Error('the campaign row does not record the file: ' + camp.attachment_name + ' / ' + camp.attachment_bytes);
+  const pieces = app.rows('Attachments');
+  if (pieces.length < 3) throw new Error('a 120 KB file should take several pieces, got ' + pieces.length);
+  if (pieces.some((p) => String(p.chunk).length > 50000 || !String(p.chunk).startsWith('b64:'))) throw new Error('a piece is too big for a cell, or could be read by the Sheet as a formula');
+  // the Checks step says it is there, without being sent the file
+  const review = app.call('reviewDraft', { ...input, attachment: { name: 'Commute brochure.pdf', sizeBytes: PDF_BYTES_.length } });
+  const line = review.checks.find((i) => i.id === 'attachment');
+  if (!line || line.level !== 'warn' || !/goes with every email/.test(line.text)) throw new Error('the Checks step does not mention the file: ' + JSON.stringify(line));
+  const badReview = app.call('reviewDraft', { ...input, attachment: { name: 'x.exe', sizeBytes: 10 } }).checks.find((i) => i.id === 'attachment');
+  if (!badReview || badReview.level !== 'block') throw new Error('the Checks step let an .exe through');
+  // the sender who must approve sees the file's name and size
+  const pending = gw.call('pendingCampaignsForSender', 'asha@moveinsync.com', 'k').campaigns[0];
+  if (!pending || !pending.attachment || pending.attachment.name !== 'Commute brochure.pdf' || !/KB/.test(pending.attachment.sizeLabel)) throw new Error('the approving sender is not shown the file: ' + JSON.stringify(pending && pending.attachment));
+  if (!readFileSync('agent/ui/Dashboard.html', 'utf8').includes('c.attachment.name')) throw new Error('the sender\'s approval page does not show the attached file');
+  // and the console's campaign page
+  if (app.call('listAutoCampaigns')[0].attachment.name !== 'Commute brochure.pdf') throw new Error('the campaign page is not told about the file');
+  // handing it out: not before the sender has mail on the campaign, never to a sender who is not on it, never on a bad secret
+  expectErr_(() => gw.call('fetchAttachment', 'asha@moveinsync.com', 'k', camp.id), /no mail queued/, 'fetching before anything is queued');
+  app.insert('Queue', [{ id: 'q-asha', campaign_id: camp.id, recipient_id: 'r1', sender_email: 'asha@moveinsync.com', status: 'pending', due_at_utc: new Date() }]);
+  expectErr_(() => gw.call('fetchAttachment', 'outsider@moveinsync.com', 'k', camp.id), /no mail queued/, 'a sender who is not on the campaign');
+  expectErr_(() => gw.call('fetchAttachment', 'asha@moveinsync.com', 'wrong', camp.id), /Bad secret/, 'a wrong secret');
+  const got = gw.call('fetchAttachment', 'asha@moveinsync.com', 'k', camp.id);
+  if (got.name !== 'Commute brochure.pdf' || got.mimeType !== 'application/pdf' || !Buffer.from(got.base64, 'base64').equals(PDF_BYTES_)) throw new Error('the file came back different from what was uploaded');
+  if (!/fetchAttachment: fetchAttachment/.test(readFileSync('gateway/Code.gs', 'utf8'))) throw new Error('fetchAttachment is not reachable from the sender app (missing from AGENT_API_ACTIONS)');
+  // a missing piece is an error, not half a file
+  const victim = pieces[1];
+  const rawRows = tables.get('Attachments');
+  rawRows.splice(rawRows.findIndex((row) => row[0] === victim.id), 1);
+  let half = ''; try { gw.call('fetchAttachment', 'asha@moveinsync.com', 'k', camp.id); } catch (e) { half = e.message; }
+  if (!/incomplete/.test(half)) throw new Error('a file with a piece missing was handed out: ' + half);
+  // a campaign without a file is untouched
+  const plain = app.call('startAutoCampaign', { ...input, name: 'No file', attachment: null });
+  const plainCamp = app.rows('Campaigns').find((c) => c.id === plain.campaignId);
+  if (plainCamp.attachment_name) throw new Error('a campaign with no file was given one');
+});
+
+check('attachment: the email that leaves carries the file intact beside the text and HTML, and a plain email is unchanged', () => {
+  const ctx = loadSharedMime_();
+  const base64Fn = (s) => Buffer.from(s, 'utf8').toString('base64');
+  let n = 0; const uuidFn = () => `0000000${++n}-1234-1234-1234-123456789012`;
+  const base = { fromDisplayName: 'Jane Exec', fromEmail: 'jane@moveinsync.com', toEmail: 'prospect@acme.com', replyTo: 'jane+o@moveinsync.com',
+    subject: 'Quick question', html: '<p>Hi there</p>', text: 'Hi there' };
+  const plain = ctx.buildMimeMessage_(base, base64Fn, () => '12345678-1234-1234-1234-123456789012');
+  if (/multipart\/mixed|Content-Disposition/.test(plain)) throw new Error('an email with no file gained an attachment envelope');
+  if (!/^Content-Type: multipart\/alternative; boundary="mis_outreach_12345678123412341234123456789012"\r$/m.test(plain)) throw new Error('the plain email\'s structure changed');
+  const raw = ctx.buildMimeMessage_({ ...base, attachment: { name: 'Commute brochure.pdf', mimeType: 'application/pdf', base64: PDF_BYTES_.toString('base64') } }, base64Fn, uuidFn);
+  if (!ctx.mimeHasBothParts_(raw)) throw new Error('the text or HTML part was lost when a file was added');
+  if (!ctx.mimeHasAttachment_(raw, 'Commute brochure.pdf')) throw new Error('no file part');
+  const outer = raw.match(/Content-Type: multipart\/mixed; boundary="([^"]+)"/)[1];
+  const parts = raw.split('--' + outer);
+  if (parts.length !== 4 || !parts[3].startsWith('--')) throw new Error('the outer envelope is not: body, file, close (' + parts.length + ' parts)');
+  if (!/multipart\/alternative/.test(parts[1]) || /multipart\/alternative/.test(parts[2])) throw new Error('the text/HTML pair is not the first part');
+  const [head, ...bodyLines] = parts[2].split('\r\n\r\n');
+  if (!/Content-Type: application\/pdf; name="Commute brochure.pdf"/.test(head) || !/Content-Transfer-Encoding: base64/.test(head)) throw new Error('file part headers: ' + head);
+  const body = bodyLines.join('\r\n\r\n').trim().split('\r\n');
+  if (body.some((l) => l.length > 76)) throw new Error('a line of the file is longer than 76 characters');
+  if (!Buffer.from(body.join(''), 'base64').equals(PDF_BYTES_)) throw new Error('the file in the email is not the file that was attached');
+  // a hostile name cannot add a header; an accented name is encoded
+  const evil = ctx.buildMimeMessage_({ ...base, attachment: { name: 'a.pdf"\r\nBcc: victim@example.com', mimeType: 'application/pdf', base64: 'JVBERg==' } }, base64Fn, uuidFn);
+  if (/^Bcc:/m.test(evil)) throw new Error('a file name injected a Bcc header');
+  const accented = ctx.buildMimeMessage_({ ...base, attachment: { name: 'Présentation.pdf', mimeType: 'application/pdf', base64: 'JVBERg==' } }, base64Fn, uuidFn);
+  if (!/filename="=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?="/.test(accented)) throw new Error('an accented file name was not encoded');
+  // the sender's app: fetches the file, refuses to send without it, and both ways of sending attach it
+  const sender = readFileSync('agent/Sender.gs', 'utf8');
+  if (!/attachment: attachmentForJob_\(email, secret, job\)/.test(sender) || !/callCentral_\('fetchAttachment'/.test(sender)) throw new Error('the sender app does not fetch the campaign\'s file');
+  if (!/Could not fetch the attachment/.test(sender)) throw new Error('the sender app would send without the file if the fetch came back empty');
+  if (!/mimeHasAttachment_\(raw, opts\.attachment\.name\)/.test(readFileSync('agent/GmailApi.gs', 'utf8'))) throw new Error('the Gmail path does not check the file made it into the message');
+  if (!/message\.attachments = \[Utilities\.newBlob\(Utilities\.base64Decode\(opts\.attachment\.base64\)/.test(readFileSync('agent/Transport.gs', 'utf8'))) throw new Error('the fallback way of sending drops the file');
+});
+
+check('attachment: the sender app fetches the file once per check-in, and never sends when it cannot get it', () => {
+  const src = readFileSync('agent/Sender.gs', 'utf8');
+  const fnSrc = src.slice(src.indexOf('const ATTACHMENTS_THIS_RUN_'), src.indexOf('function processJob_'));
+  const calls = [];
+  const make = (reply) => new Function('callCentral_', fnSrc + '; return attachmentForJob_;')((action, args) => { calls.push(action + ':' + args[2]); return reply(args[2]); });
+  const file = { name: 'b.pdf', mimeType: 'application/pdf', base64: 'JVBERg==' };
+  const ok = make(() => file);
+  if (ok('s@x', 'k', { campaign: { id: 'c1' } }) !== null || calls.length) throw new Error('a campaign with no file caused a fetch');
+  const job = { campaign: { id: 'c1', attachment_name: 'b.pdf' } };
+  if (ok('s@x', 'k', job) !== file || ok('s@x', 'k', job) !== file || ok('s@x', 'k', job) !== file) throw new Error('the file was not returned');
+  if (calls.length !== 1) throw new Error('three emails of one campaign fetched the file ' + calls.length + ' times');
+  [() => null, () => ({ name: 'b.pdf', base64: '' }), () => ({ name: 'other.pdf', base64: 'JVBERg==' })].forEach((reply, i) => {
+    let threw = false; try { make(reply)('s@x', 'k', job); } catch (e) { threw = /Could not fetch the attachment/.test(e.message); }
+    if (!threw) throw new Error('case ' + i + ': the email would have gone without its file');
+  });
+});
+
+check('attachment: the Send screen offers a file, sends it once, and tells the Checks step only its name and size', () => {
+  const ui = readFileSync('admin/ui/NewCampaign.html', 'utf8');
+  if (!ui.includes('id="ncAttach"') || !ui.includes('readAsDataURL')) throw new Error('no file picker on the message step');
+  if (!/api\('reviewDraft', input\(true\)\)/.test(ui)) throw new Error('the Checks step is sent the whole file');
+  if (!/api\('startAutoCampaign', input\(\)\)/.test(ui)) throw new Error('Send no longer sends the file');
+  if (!ui.includes('Attached: <strong>')) throw new Error('the last step does not say a file is attached');
+  if (!readFileSync('admin/ui/Campaigns.html', 'utf8').includes('a.attachment.name')) throw new Error('the campaign page does not show the attached file');
+});
+
 await Promise.all(pendingChecks);
 console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);
 process.exit(fail > 0 ? 1 : 0);

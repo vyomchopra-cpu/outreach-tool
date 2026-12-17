@@ -321,6 +321,8 @@ function pendingCampaignsForSender(email, secret) {
         subject: preview.subject,
         html: preview.html,
         renderError: preview.error,
+        // The sender approves the file along with the words: name and size, or null.
+        attachment: attachmentMeta_(c),
         recipientCount: recipients.length,
         // A sample, not the list. Enough to see who this is aimed at without
         // turning an approval page into a data export.
@@ -584,6 +586,19 @@ function hydrateDueJob_(q) {
     return null;
   }
   return { q: q, recipient: recipient, campaign: campaign };
+}
+
+/**
+ * The file a campaign is sent with, for a sender's app to add to the email it builds. Only a sender who has mail
+ * queued for that campaign may fetch it: proving who you are is not enough to read another campaign's file.
+ */
+function fetchAttachment(email, secret, campaignId) {
+  requireSender_(email, secret);
+  const campaign = findRow_('Campaigns', campaignId);
+  if (!campaign) throw new Error('No such campaign: ' + campaignId);
+  const mine = readRows_('Queue', function (q) { return q.campaign_id === campaignId && q.sender_email === email; }).length > 0;
+  if (!mine) throw new Error('Campaign ' + campaignId + ' has no mail queued for ' + email);
+  return readAttachment_(campaign);
 }
 
 function reportSent(email, secret, queueId, gmailMessageId) {

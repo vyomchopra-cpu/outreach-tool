@@ -3,7 +3,28 @@
 Rewritten 2026-12-17. Read this cold: it assumes nothing carried over from the conversations that produced it. The August 2026 version of
 this file described the first build and one IT blocker; that is long resolved, so it was replaced.
 
-## Update, 2026-12-17 late — read this first (branch `reoon-hold-and-capacity`, version 0.22.1, **NOT deployed**)
+## Update, 2026-12-17 night — read this first (branch `attachments`, version 0.23.0, **NOT deployed, NOT merged**)
+**Live now is 0.22.1** (PR #7 merged as `54a76ea`; deployed gateway @40, agent @47, console @54). The section below describes it.
+
+On this branch: **one optional attached file per campaign** (`node test/qa.mjs` → **203 passed**).
+- **Where the file lives:** the central Sheet, new tab `Attachments`, as base64 text in 45,000-character pieces (a cell holds 50,000),
+  each prefixed `b64:` so a piece starting with `+` or `=` is not read as a formula. The campaign row records `attachment_name` and
+  `attachment_bytes` (two new Campaigns columns), so "does it have one?" never reads the file. Not Drive: the console can only read
+  Drive and the gateway and sender apps cannot touch it; adding that permission would send every sender back through Google's
+  consent screen. **No new permission is needed for this feature.**
+- **Path:** Send screen (`admin/ui/NewCampaign.html`, `drawAttachment`) → `startAutoCampaign` checks it before creating anything
+  (`attachmentInputProblem_`) and saves it (`saveAttachment_`, `admin/Attachment.gs`) → a sender's app sees `job.campaign.attachment_name`,
+  calls the new gateway action `fetchAttachment` once per check-in (`attachmentForJob_`, `agent/Sender.gs`) → `buildMimeMessage_`
+  wraps the text/HTML pair in `multipart/mixed` and adds the file (`shared/Mime.gs`); the MailApp fallback attaches a blob.
+- **Rules:** allowed kinds and the 2 MB limit are in `shared/Attachment.gs` (`ATTACHMENT_TYPES`, `ATTACHMENT_MAX_BYTES`). The type comes
+  from the file's ending against that list, never from the browser. `fetchAttachment` only answers a sender with mail queued on that campaign.
+- **Checked:** the test suite, and a run in the local UI harness (pick a file, wrong kind and too-big refused, Checks line, Send, campaign page).
+- **NOT checked:** a real email with a real file through Gmail. In particular whether Gmail's send call accepts a message near the 2 MB limit
+  (the file grows by a third twice on the way), and how long a check-in takes when it has to fetch a large file. Send a small PDF and a
+  near-2 MB PDF to our own inboxes first. Files are never deleted from the `Attachments` tab: clear old campaigns' rows by hand if it grows.
+- Needs all three projects deployed (the agent builds the message, the gateway hands out the file).
+
+## Update, 2026-12-17 late (branch `reoon-hold-and-capacity`, version 0.22.1, merged and deployed)
 PR #5 and PR #6 are **merged** (`5454a4a`, `c65dc2c`), so `master` matches what is live (gateway @39, agent @46, console @53).
 On top of that, in this branch (`node test/qa.mjs` → **198 passed**):
 1. **Reoon held back.** `REOON_ENABLED = false` in `shared/Config.gs`; `reoonConfigured_` returns false whatever key is saved, so
@@ -16,7 +37,7 @@ On top of that, in this branch (`node test/qa.mjs` → **198 passed**):
    Pacing scales: `pacedHandout_` hands out `ceil(cap / 80)` per check-in (1 at 20 a day, 3 at 200), and the sender app sleeps 25-50 s
    between two emails in one check-in (`agent/Sender.gs`), so **the agent must be deployed too**.
    Not checked: Gmail's own daily sending limit for the account, and what 200 cold emails a day does to a mailbox's reputation.
-**Next:** deploy all three; then the list in the section below.
+**Done:** deployed (gateway @40, agent @47, console @54). The list in the section below still stands.
 
 ## Update, 2026-12-17 evening (branch `optional-checks-and-results`, PR #6, deployed and since merged)
 **Deployed 2026-12-17 from this branch (commit `c79d083`): gateway @39, agent @46, console @53.** PR #6 (https://github.com/vyomchopra-cpu/outreach-tool/pull/6)

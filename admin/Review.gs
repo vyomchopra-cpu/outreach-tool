@@ -70,6 +70,13 @@ function reviewDraft_(input, actor, now, role) {
       people.sendable > 0
         ? people.sendable + ' of ' + people.total + ' people will get this' + (left.length ? ' — ' + left.join(' and ') + ', so ' + (people.suppressed + people.risky === 1 ? 'they\'ll be' : 'they\'ll be') + ' skipped' : '')
         : 'Nobody on this list can be emailed (' + left.join(', ') + ')');
+    // A file sent with every email: say plainly that it is there, and refuse here what Send would refuse.
+    if (input.attachment) {
+      const attProblem = attachmentProblem_(input.attachment.name, input.attachment.sizeBytes);
+      if (attProblem) add('attachment', 'block', attProblem);
+      else add('attachment', 'warn', '"' + attachmentCleanName_(input.attachment.name) + '" (' + attachmentSizeLabel_(Number(input.attachment.sizeBytes))
+        + ') goes with every email. A file on a first email makes spam filters more wary — a link in the text is safer when it will do');
+    }
     if (people.verificationOn && people.unverified > 0) {
       add('verify', 'block', people.unverified + ' addresses haven\'t been checked yet — check them first so bad ones are left out');
     } else if (!people.verificationOn) {

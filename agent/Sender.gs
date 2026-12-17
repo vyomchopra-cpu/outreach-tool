@@ -137,6 +137,22 @@ function flushUnreportedSends_(email, secret) {
   saveUnreportedSends_(map);
 }
 
+/**
+ * The file a campaign is sent with, or null. Fetched from central once per check-in and reused for the other emails
+ * of the same campaign in that check-in (a script's variables last exactly one run).
+ */
+const ATTACHMENTS_THIS_RUN_ = {};
+function attachmentForJob_(email, secret, job) {
+  const campaign = job.campaign || {};
+  if (!campaign.attachment_name) return null;
+  if (!ATTACHMENTS_THIS_RUN_[campaign.id]) {
+    const file = callCentral_('fetchAttachment', [email, secret, campaign.id]);
+    if (!file || !file.base64 || file.name !== campaign.attachment_name) throw new Error('Could not fetch the attachment "' + campaign.attachment_name + '"');
+    ATTACHMENTS_THIS_RUN_[campaign.id] = file;
+  }
+  return ATTACHMENTS_THIS_RUN_[campaign.id];
+}
+
 function processJob_(email, secret, job) {
   // Already sent, only the report is outstanding: never send it again.
   const outstanding = unreportedSends_();
@@ -192,6 +208,9 @@ function processJob_(email, secret, job) {
       subject: subject,
       html: trackedHtml,
       text: rendered.text,
+      // null for a campaign with no file. If the campaign has one and it cannot be fetched, this throws and the
+      // email is reported as failed: it is never sent without the file it was approved with.
+      attachment: attachmentForJob_(email, secret, job),
     });
   } catch (e) {
     // Nothing went out — this is the only place a job is reported as failed.

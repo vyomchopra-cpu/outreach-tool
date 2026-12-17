@@ -176,10 +176,14 @@ function startAutoCampaign(input) {
     throw new Error('Check this list\'s addresses first — ' + summary.unverified + ' haven\'t been checked yet, and bad ones would bounce.');
   }
   if (summary.sendable <= 0) throw new Error('Nobody on this list can be emailed (they have all opted out or look risky).');
+  // An attachment that cannot be sent (wrong kind of file, too big) is refused here too, before anything is created.
+  const attachmentProblem = attachmentInputProblem_(input.attachment);
+  if (attachmentProblem) throw new Error(attachmentProblem);
   // The simple editor hands over rich text; reduce it to a safe subset and make sure the opt-out line is there.
   if (input.bodyMode === 'simple') input = Object.assign({}, input, { bodySource: withComplianceFooter_(sanitizeSimpleHtml_(input.bodySource)) });
 
   const campaignId = createCampaign_(input, actor);
+  if (input.attachment) saveAttachment_(campaignId, input.attachment, actor);
   const attached = attachListToCampaign_(input.listId, campaignId, actor);
   if (attached.added === 0) {
     throw new Error('Nobody could be added from that list (' + attached.suppressed + ' opted out, ' + attached.alreadyOnCampaign
@@ -503,6 +507,7 @@ function listAutoCampaigns() {
     const approval = (c.status === CAMPAIGN_STATUS.awaiting_approval) ? approvalStateFromData_(c, approvalInputsFor_(c)).perSender : [];
     return { id: c.id, name: c.name, status: c.status, note: c.auto_note || '', startedBy: c.auto_started_by, startedAt: c.auto_started_at,
       people: people, sent: sent, scheduled: rows.length, step: step === undefined ? -1 : step, steps: noChecks ? AUTO_STEPS_NO_CHECKS : AUTO_STEPS, skipChecks: noChecks,
+      attachment: attachmentMeta_(c),
       approvals: approval, projectedCompletion: c.projected_completion || '', stopped: c.status === CAMPAIGN_STATUS.paused || c.status === CAMPAIGN_STATUS.halted };
   });
 }

@@ -62,6 +62,7 @@
       }
 
       // where it is
+      if (a && a.attachment) h += '<div class="footnote">Attached file, sent with every email: <strong>' + esc(a.attachment.name) + '</strong> (' + esc(a.attachment.sizeLabel) + ')</div>';
       if (a) {
         h += '<div class="sec-title">Where it is</div><div class="rail">' + a.steps.map(function (s, i) {
           return '<div class="rstep ' + (i < a.step || a.step === a.steps.length - 1 ? 'done' : (i === a.step ? '' : 'todo')) + '"' + (i === a.step && !a.stopped ? ' style="border-color:var(--accent);color:var(--accent)"' : '') + '><span class="mark">' + (i < a.step ? '✓' : (i + 1)) + '</span>' + esc(s) + '</div>';

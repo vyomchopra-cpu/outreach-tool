@@ -279,6 +279,7 @@
         + '<div class="muted">Set up by ' + esc(c.createdBy) + ' · going to '
         + c.recipientCount + ' recipient(s)</div>'
         + '<div class="subj"><b>Subject:</b> ' + esc(c.subject) + '</div>'
+        + (c.attachment ? '<div class="subj"><b>Attached file:</b> ' + esc(c.attachment.name) + ' (' + esc(c.attachment.sizeLabel) + '), sent with every email</div>' : '')
         + (c.renderError
           ? '<div class="msg bad">' + esc(c.renderError) + '</div>'
           : '<iframe class="body-preview" sandbox srcdoc="' + esc(c.html) + '"></iframe>')

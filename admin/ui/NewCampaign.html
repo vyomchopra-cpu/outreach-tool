@@ -41,17 +41,20 @@
     // ── the draft ──
     function fresh() {
       return { step: 0, name: '', requestRef: '', requests: null, lists: null, senders: null, listId: '', summary: null, pool: [], estimate: null,
-        subject: '', preheader: '', body: '', htmlMode: false, tz: 'sender', interval: '', trackOpens: true, trackClicks: false, skipChecks: false,
+        subject: '', preheader: '', body: '', htmlMode: false, tz: 'sender', interval: '', trackOpens: true, trackClicks: false, skipChecks: false, attachment: null,
         review: null, sent: null, busy: false, preferred: '', links: null };
     }
     let S = fresh();
     const msg = function (t, cls) { const m = $('ncMsg'); m.textContent = t || ''; m.className = 'msg ' + (cls || ''); };
     const who = function (e) { return String(e || '').split('@')[0]; };
 
-    function input() {
+    // forReview: the Checks step only needs to know a file is there (name and size), not the file itself.
+    function input(forReview) {
       return { name: S.name, subject: S.subject, preheader: S.preheader, bodySource: S.body, bodyMode: S.htmlMode ? 'html' : 'simple',
         senderPool: S.pool, listId: S.listId, tzMode: S.tz, intervalMinutes: S.interval ? Number(S.interval) : undefined,
-        trackOpens: S.trackOpens, trackClicks: S.trackClicks, skipChecks: S.skipChecks, requestRef: S.requestRef };
+        trackOpens: S.trackOpens, trackClicks: S.trackClicks, skipChecks: S.skipChecks, requestRef: S.requestRef,
+        attachment: !S.attachment ? null : forReview ? { name: S.attachment.name, sizeBytes: S.attachment.sizeBytes }
+          : { name: S.attachment.name, base64: S.attachment.base64 } };
     }
     function capture() {
       const nm = $('ncName'); if (nm) S.name = nm.value.trim();
@@ -279,6 +282,36 @@
     }
 
     // ── 3 · message ──
+    // One optional file, sent with every email. The server decides what is allowed (kind of file, size); the checks
+    // here are the same rules, only earlier, so a 20 MB file is refused before it is read rather than after an upload.
+    const ATTACH_MAX = 2 * 1024 * 1024, ATTACH_KINDS = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'png', 'jpg', 'jpeg', 'txt', 'csv'];
+    function attachSize(n) { return n >= 1048576 ? (Math.round(n / 104857.6) / 10) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+    function drawAttachment() {
+      const box = $('ncAttachBox'); if (!box) return;
+      const a = S.attachment;
+      box.innerHTML = a
+        ? '<div class="surface" style="background:var(--panel);border:1px solid var(--line);margin-top:4px"><strong>' + esc(a.name) + '</strong> <span class="hint">' + esc(attachSize(a.sizeBytes)) + ' · goes with every email, including the test email</span> '
+          + '<button class="linkish" id="ncAttachDrop">remove</button>'
+          + '<div class="hint" style="margin-top:4px">A file on a first email to someone who doesn\'t know you makes spam filters more wary. A link in the text is the safer choice when it will do.</div></div>'
+        : '<input type="file" id="ncAttach" accept=".' + ATTACH_KINDS.join(',.') + '">';
+      const drop = $('ncAttachDrop'); if (drop) drop.onclick = function () { S.attachment = null; $('ncAttachMsg').textContent = ''; drawAttachment(); };
+      const pick = $('ncAttach'); if (pick) pick.onchange = function () {
+        const f = this.files[0], m = $('ncAttachMsg'); if (!f) return;
+        const kind = (f.name.toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || '';
+        const bad = ATTACH_KINDS.indexOf(kind) === -1 ? '"' + f.name + '" can\'t be attached. Allowed: ' + ATTACH_KINDS.join(', ') + '.'
+          : f.size === 0 ? '"' + f.name + '" is empty.'
+          : f.size > ATTACH_MAX ? '"' + f.name + '" is ' + attachSize(f.size) + '. The most that can be attached is 2 MB — link to the file instead.' : '';
+        if (bad) { m.className = 'msg bad'; m.textContent = bad; this.value = ''; return; }
+        const r = new FileReader();
+        r.onload = function () {
+          S.attachment = { name: f.name, sizeBytes: f.size, base64: String(r.result).replace(/^data:[^,]*,/, '') };
+          m.className = 'msg'; m.textContent = ''; drawAttachment();
+        };
+        r.onerror = function () { m.className = 'msg bad'; m.textContent = 'That file could not be read — choose it again.'; };
+        r.readAsDataURL(f);
+      };
+    }
+
     function stepMessage() {
       const picks = Object.keys(MESSAGES).map(function (k) { return '<button data-tpl="' + k + '"><strong>' + MESSAGES[k].label + '</strong><span>' + MESSAGES[k].hint + '</span></button>'; }).join('');
       $('ncBody').innerHTML = '<div class="choice" style="margin-top:0" id="ncTpls">' + picks + '</div>'
@@ -286,6 +319,8 @@
         + '<label for="ncSubject">Subject</label><input id="ncSubject" style="width:100%" value="' + esc(S.subject) + '">'
         + '<label for="ncPre" style="margin-top:10px">Preview line <span class="hint">the grey text after the subject in the inbox</span></label><input id="ncPre" style="width:100%" value="' + esc(S.preheader) + '">'
         + '<div id="ncFromReqCopy" style="margin-top:12px"></div><div style="margin-top:12px"><label>Email</label><div id="ncEditorWrap"></div></div>'
+        + '<div style="margin-top:12px"><label for="ncAttach">Attachment <span class="hint">optional — one file, up to 2 MB: PDF, Word, Excel, PowerPoint, PNG, JPG, TXT or CSV</span></label>'
+        + '<div id="ncAttachBox"></div><div id="ncAttachMsg" class="msg"></div></div>'
         + '<div class="footnote" style="margin-top:8px">The opt-out line and our postal address are added at the bottom automatically. Replace anything in <strong>[[double brackets]]</strong> — checks won\'t pass until you do. '
         + 'Each campaign sends one email per person. To chase people who haven\'t answered, use Follow up on the finished campaign.</div>'
         + '<details style="margin-top:14px" id="ncAdv"><summary class="linkish" style="list-style:none">Advanced</summary><div class="surface" style="background:var(--panel);border:1px solid var(--line)">'
@@ -302,6 +337,7 @@
         + '<button class="secondary tiny" id="ncDesk">Desktop</button><button class="secondary tiny" id="ncPhone">Phone</button></div>'
         + '<div id="ncPrevMeta" class="hint"></div><iframe id="ncPrev" sandbox style="width:100%;height:440px;border:1px solid var(--line);border-radius:10px;background:#fff;display:block;margin:0 auto"></iframe></div></div>';
       drawEditor();
+      drawAttachment();
       drawRequestFiles('copy', 'ncFromReqCopy');
       $('ncTpls').onclick = function (e) {
         const b = e.target.closest('[data-tpl]'); if (!b) return;
@@ -366,7 +402,7 @@
     // ── 4 · checks ──
     function stepChecks() {
       $('ncBody').innerHTML = '<div class="empty">Running the checks…</div>'; $('ncNext').disabled = true;
-      api('reviewDraft', input()).then(function (r) {
+      api('reviewDraft', input(true)).then(function (r) {
         S.review = r; $('ncNext').disabled = false;
         const friendly = function (t) { return t.replace(/\d{4}-\d{2}-\d{2}/g, function (d) { return ui.day(d) || d; }); };
         const group = function (level, title) {
@@ -390,7 +426,8 @@
       $('ncBody').innerHTML = '<div class="surface lilac"><strong style="font-size:16px">' + esc(S.name) + '</strong>'
         + '<div style="margin-top:8px;line-height:1.8">To <strong>' + ui.num(s.sendable || 0) + ' people</strong> from <strong>' + esc(S.pool.map(who).join(', ')) + '</strong><br>'
         + (e ? 'About <strong>' + ui.plural(e.businessDays, 'working day') + '</strong>, finishing around <strong>' + esc(ui.day(e.finishesOn)) + '</strong><br>' : '')
-        + 'Subject: ' + esc(S.subject) + '</div></div>'
+        + 'Subject: ' + esc(S.subject)
+        + (S.attachment ? '<br>Attached: <strong>' + esc(S.attachment.name) + '</strong> (' + esc(attachSize(S.attachment.sizeBytes)) + ')' : '') + '</div></div>'
         + '<div class="sec-title">What happens when you press Send</div>'
         + '<div class="surface" style="background:var(--panel);border:1px solid var(--line);margin-top:6px;line-height:1.8"><ol style="margin:0;padding-left:20px">'
         + '<li>Each sender is asked to read and approve it (you, if you\'re the sender).</li><li>A test email goes out to our own inboxes first.</li>'

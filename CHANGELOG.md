@@ -14,7 +14,18 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
-## [0.22.1] — 2026-12-17 (built, not yet deployed)
+## [0.23.0] — 2026-12-17 (built, not yet deployed)
+
+### Added
+- **A campaign can carry one attached file.** On the message step of New campaign, under the email text: "Attachment".
+  One file, up to 2 MB: PDF, Word, Excel, PowerPoint, PNG, JPG, TXT or CSV. Anything that can run code (programs, macro
+  documents, web pages, zip files) is refused. The file goes with every email of the campaign, including the test email, so
+  what is checked is what is sent. The Checks step says the file is there; the sender who approves the campaign sees its name
+  and size; the campaign page shows it afterwards.
+- If a sender's app cannot fetch the file, that email is marked failed and retried. It is never sent without the file.
+- A campaign with no file is sent exactly as before.
+
+## [0.22.1] — 2026-12-17 (deployed: gateway @40, agent @47, console @54)
 
 ### Changed
 - **Address checking is held back.** The checking service (Reoon) was refusing every request, so nothing was being checked and
