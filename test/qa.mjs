@@ -2677,6 +2677,25 @@ check('a campaign is released on "no bounces" only if a bounce to its first emai
   if (health().ok) throw new Error('released although a first email bounced');
 });
 
+check('an invite link that was already decided never asks the same question again', () => {
+  const gs = readFileSync('agent/Approve.gs', 'utf8');
+  const fn = gs.match(/function approvalViewFor_[\s\S]*?\n\}/);
+  if (!fn) throw new Error('approvalViewFor_ not found');
+  const ctx = vm.createContext({});
+  vm.runInContext(fn[0] + '\n__f = approvalViewFor_;', ctx);
+  const view = (status, self) => ctx.__f(status, self);
+  if (view('pending').view !== 'ask') throw new Error('a request nobody has answered must still ask');
+  const live = view('approved', { canSend: true, expiresAt: '2027-01-20', daysLeft: 12 });
+  if (live.view !== 'approved' || live.daysLeft !== 12) throw new Error('an approved, live grant must say it is already approved, with the days left');
+  if (view('approved', { canSend: false, expiresAt: '2026-12-01' }).view !== 'closed') throw new Error('a lapsed grant must say it has ended, not ask again');
+  if (view('approved', null).view !== 'closed') throw new Error('an approved request whose sender state cannot be read must not re-ask');
+  if (view('denied').view !== 'closed' || view('revoked').view !== 'closed') throw new Error('a declined or stopped request must not re-ask');
+  if (/approve again, ask for a fresh link/.test(view('denied').text)) throw new Error('declining is final; it should not suggest re-approving in the same breath');
+  // the page must actually branch on it, and the server must send it
+  const html = readFileSync('agent/ui/Approve.html', 'utf8');
+  if (!/d\.page && d\.page\.view !== 'ask'/.test(html)) throw new Error('Approve.html does not branch on the decided view — it would ask again');
+  if (!/page: approvalViewFor_\(/.test(gs)) throw new Error('getDelegationForApproval does not return the view');
+});
 check('every permission the sender app asks Google for is explained in plain words, on the invite AND on the approval page', () => {
   // The page once said "cannot read your inbox" while Google's screen also listed message headers, labels, filters and
   // background running. Words and permissions now live side by side: adding a scope without words for it fails here.

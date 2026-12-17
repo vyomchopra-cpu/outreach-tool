@@ -37,6 +37,9 @@ belongs in the commit message and the file it touched, not here.
   used it, and the invite message now lists what Google's screen will ask for.
 
 ### Fixed
+- **The invite link asked for approval again every time it was opened.** After someone had approved, opening the same link showed the
+  "Approve sending from your account?" question again, saying nothing had been authorized. It now says "You've already approved this",
+  shows until when, and offers to stop it. A declined, stopped or ended request says so instead of asking.
 - **A line break in a name or a CSV cell could add a hidden recipient.** A cell such as `Acme⏎Bcc: someone@else.com` merged into a subject
   became a real Bcc header. Every mail header is now flattened to one line.
 - **Tracked links could be used to send people anywhere.** A link now forwards only for a real send, and only to a website that email links to.

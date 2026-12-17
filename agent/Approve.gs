@@ -70,6 +70,25 @@ function tokenFingerprint_(token) {
   return t.length + ' chars, ' + t.slice(0, 6) + '…' + t.slice(-6);
 }
 
+/**
+ * Which screen the invite link shows. The link stays in the inbox, so it gets opened again: once a request has been decided the
+ * page must say so (and offer to stop it), never put the same question to the person a second time. Pure, so it is tested directly.
+ *   self = getMyDelegationStatus(): { canSend, expiresAt, daysLeft }
+ */
+function approvalViewFor_(delegationStatus, self) {
+  if (delegationStatus === 'pending') return { view: 'ask' };
+  if (delegationStatus === 'approved') {
+    if (self && self.canSend) return { view: 'approved', expiresAt: self.expiresAt, daysLeft: self.daysLeft };
+    return { view: 'closed', title: 'This approval has ended',
+      text: 'The days you approved are over, so nothing can be sent under your name. If you want to approve again, ask for a fresh link.' };
+  }
+  if (delegationStatus === 'denied') {
+    return { view: 'closed', title: 'Declined', text: 'You declined this request earlier, so nothing can be sent under your name. You can close this page.' };
+  }
+  return { view: 'closed', title: 'Stopped',
+    text: 'This approval was stopped, so nothing can be sent under your name. If you want to approve again, ask for a fresh link.' };
+}
+
 /** What the page needs on first paint. Read-only — opening the link decides nothing. */
 function getDelegationForApproval(token) {
   const email = getMyEmail_();
@@ -87,6 +106,7 @@ function getDelegationForApproval(token) {
     throw e;
   }
   return {
+    page: approvalViewFor_(info.status, info.status === 'approved' ? getMyDelegationStatus() : null),
     myEmail: email,
     suggestedName: prettyNameFromEmail_(email),
     requestedBy: info.requestedBy,
