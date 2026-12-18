@@ -41,7 +41,7 @@
     // ── the draft ──
     function fresh() {
       return { step: 0, name: '', requestRef: '', requests: null, lists: null, senders: null, listId: '', summary: null, pool: [], estimate: null,
-        subject: '', preheader: '', body: '', htmlMode: false, tz: 'sender', interval: '', winStart: 9, winEnd: 17, trackOpens: true, trackClicks: false, skipChecks: false, attachment: null, overrides: [],
+        subject: '', preheader: '', body: '', htmlMode: false, tz: 'sender', interval: '', winStart: 9, winEnd: 17, trackOpens: true, trackClicks: false, skipFirstPixel: false, skipChecks: false, attachment: null, overrides: [],
         review: null, sent: null, busy: false, preferred: '', links: null };
     }
     let S = fresh();
@@ -59,7 +59,7 @@
       return { name: S.name, subject: S.subject, preheader: S.preheader, bodySource: S.body, bodyMode: S.htmlMode ? 'html' : 'simple',
         senderPool: S.pool, listId: S.listId, tzMode: S.tz, intervalMinutes: S.interval ? Number(S.interval) : undefined,
         sendWindow: customHours() ? { startHour: S.winStart, endHour: S.winEnd } : undefined,
-        trackOpens: S.trackOpens, trackClicks: S.trackClicks, skipChecks: S.skipChecks, requestRef: S.requestRef, preflightOverrides: S.overrides,
+        trackOpens: S.trackOpens, trackClicks: S.trackClicks, skipFirstPixel: S.trackOpens && S.skipFirstPixel, skipChecks: S.skipChecks, requestRef: S.requestRef, preflightOverrides: S.overrides,
         attachment: !S.attachment ? null : forReview ? { name: S.attachment.name, sizeBytes: S.attachment.sizeBytes }
           : { name: S.attachment.name, base64: S.attachment.base64 } };
     }
@@ -75,6 +75,7 @@
       const wt = $('ncWinTo'); if (wt) S.winEnd = Math.max(Number(wt.value), S.winStart + 1); // the end is always after the start
       const to = $('ncOpens'); if (to) S.trackOpens = to.checked;
       const tc = $('ncClicks'); if (tc) S.trackClicks = tc.checked;
+      const fp = $('ncFirstPlain'); if (fp) S.skipFirstPixel = fp.checked;
       const sk = $('ncSkip'); if (sk) S.skipChecks = sk.checked;
     }
 
@@ -344,6 +345,7 @@
         + 'leave the minutes blank and they are spread over the hours, at least 4 minutes apart; type a number (1 or more) and each sender sends one every that many minutes. '
         + 'The sender\'s daily limit still applies.</div>'
         + '<label style="margin-top:10px"><input type="checkbox" id="ncOpens"' + (S.trackOpens ? ' checked' : '') + '> Count opens <span class="hint">needed for open rate</span></label>'
+        + '<label style="margin-left:22px"><input type="checkbox" id="ncFirstPlain"' + (S.skipFirstPixel ? ' checked' : '') + (S.trackOpens ? '' : ' disabled') + '> No open pixel on this first mail <span class="hint">only if you will send follow-ups: the first cold mail goes plain (filters judge it hardest) and its follow-ups count opens. Leave it off for a single mail, so its opens are counted. A follow-up campaign ignores it</span></label>'
         + '<label><input type="checkbox" id="ncClicks"' + (S.trackClicks ? ' checked' : '') + '> Count link clicks <span class="hint">off by default — rewritten links can hurt inbox placement</span></label>'
         + '<label><input type="checkbox" id="ncSkip"' + (S.skipChecks ? ' checked' : '') + '> Skip the test email and the first-5 check <span class="hint">admins only — everyone is scheduled as soon as the senders approve; for internal tests or a list you trust</span></label>'
         + '</div></details></div>'
@@ -377,7 +379,7 @@
       $('ncDesk').onclick = function () { $('ncPrev').style.width = '100%'; };
       $('ncPhone').onclick = function () { $('ncPrev').style.width = '375px'; };
       $('ncSubject').onblur = $('ncPre').onblur = preview;
-      if (S.htmlMode || S.interval || customHours() || S.tz !== 'sender' || !S.trackOpens || S.trackClicks || S.skipChecks) $('ncAdv').open = true;
+      if (S.htmlMode || S.interval || customHours() || S.tz !== 'sender' || !S.trackOpens || S.trackClicks || S.skipFirstPixel || S.skipChecks) $('ncAdv').open = true;
       preview();
     }
     function drawEditor() {

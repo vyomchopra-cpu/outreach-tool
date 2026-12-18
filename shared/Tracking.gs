@@ -20,6 +20,68 @@ function trackingPixelUrl_(baseUrl, trackingId) {
   return baseUrl + '?px=' + encodeURIComponent(trackingId);
 }
 
+/**
+ * Rotation. A pixel that looks the same in every mail (same path, same query name, same tag) is easy for a filter
+ * rule to spot, so each mail gets its own: the path shape, the file type, the size and the tag's style and attribute
+ * order all vary. The choice is read from the tracking id itself (random per send), so the console's preview shows
+ * exactly what that send carries, and nothing here mentions who the mail is for.
+ *
+ * Only for our own relay (a TRACKING_PIXEL_BASE ending in /o.gif): it accepts every shape below (PATH_ID in
+ * tracking-relay/server.mjs) and still answers the old /o.gif?px= one, so mail already sent keeps counting. The
+ * gateway fallback reads only ?px=, so it keeps the old shape. PIXEL_ROTATE = false turns rotation off.
+ */
+const PIXEL_DIRS_ = ['i', 'a', 's', 'm', 'c', 'e', 'u', 'r'];
+const PIXEL_NAMES_ = ['logo', 'spacer', 'b', 'dot', 'footer', 'line', 'brand', 'pad'];
+const PIXEL_SIZES_ = [[1, 1], [1, 1], [1, 1], [2, 1], [1, 2]];
+const PIXEL_STYLES_ = [
+  'display:block;width:{w}px;height:{h}px;border:0',
+  'border:0;outline:none;text-decoration:none',
+  'display:block;border:0;height:{h}px;width:{w}px',
+  'border:0;display:inline-block',
+  'width:{w}px;height:{h}px;border:none;margin:0;padding:0',
+  'max-width:{w}px;max-height:{h}px;border:0',
+];
+
+/** A number from part of the id, so each choice uses different hex digits. */
+function pixelPick_(trackingId, from, count) {
+  return parseInt(String(trackingId).slice(from, from + 3), 16) % count;
+}
+
+/** The pixel's address for this send: rotated on our relay, the old ?px= shape anywhere else. */
+function pixelSrc_(pixelBase, trackingId) {
+  const rotate = (typeof PIXEL_ROTATE === 'undefined' || PIXEL_ROTATE) && /\/o\.gif$/.test(pixelBase)
+    && /^[0-9a-f]{32}$/.test(String(trackingId));
+  if (!rotate) return trackingPixelUrl_(pixelBase, trackingId);
+  const root = pixelBase.replace(/\/o\.gif$/, '');
+  const dir = PIXEL_DIRS_[pixelPick_(trackingId, 0, PIXEL_DIRS_.length)];
+  const ext = pixelPick_(trackingId, 3, 2) ? 'png' : 'gif';
+  const named = pixelPick_(trackingId, 6, 2) === 1;
+  const name = PIXEL_NAMES_[pixelPick_(trackingId, 9, PIXEL_NAMES_.length)];
+  return root + '/' + dir + '/' + trackingId + (named ? '/' + name : '') + '.' + ext;
+}
+
+/** The whole <img> tag for this send. */
+function pixelTag_(pixelBase, trackingId) {
+  const src = pixelSrc_(pixelBase, trackingId);
+  if (src.indexOf('?px=') !== -1) {
+    return '<img src="' + src + '" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0" />';
+  }
+  const size = PIXEL_SIZES_[pixelPick_(trackingId, 12, PIXEL_SIZES_.length)];
+  const style = PIXEL_STYLES_[pixelPick_(trackingId, 15, PIXEL_STYLES_.length)]
+    .replace(/\{w\}/g, size[0]).replace(/\{h\}/g, size[1]);
+  const attrs = [
+    'src="' + src + '"', 'width="' + size[0] + '"', 'height="' + size[1] + '"', 'alt=""', 'style="' + style + '"',
+  ];
+  // Keep src first (some clients look for it early); shuffle the rest by the id.
+  const rest = attrs.slice(1);
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = pixelPick_(trackingId, 18 + i * 3, i + 1);
+    const t = rest[i]; rest[i] = rest[j]; rest[j] = t;
+  }
+  const close = pixelPick_(trackingId, 29, 2) ? ' />' : '>';
+  return '<img ' + [attrs[0]].concat(rest).join(' ') + close;
+}
+
 function trackedLinkUrl_(baseUrl, trackingId, target) {
   return baseUrl + '?ln=' + encodeURIComponent(trackingId) + '&u=' + encodeURIComponent(target);
 }
@@ -74,8 +136,7 @@ function applyTracking_(html, trackingId, baseUrl, options) {
     // Last thing before </body> where there is one, otherwise appended. Some
     // clients drop trailing content after </body>, so placing it inside
     // matters more than it looks.
-    const img = '<img src="' + trackingPixelUrl_(pixelBase, trackingId)
-      + '" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0" />';
+    const img = pixelTag_(pixelBase, trackingId);
     out = /<\/body>/i.test(out) ? out.replace(/<\/body>/i, img + '</body>') : out + img;
   }
 

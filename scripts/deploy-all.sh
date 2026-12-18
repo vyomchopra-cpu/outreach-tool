@@ -29,6 +29,14 @@ if [ -n "$pixel" ]; then
   answer=$(curl -sS -m 20 -o /dev/null -w '%{http_code} %{content_type}' "$pixel") || answer="no answer"
   [ "$answer" = "200 image/gif" ] || { echo "$pixel answered \"$answer\", not a real image — nothing was deployed."; exit 1; }
   echo "Tracking image: OK ($pixel)"
+  # Rotated addresses (PIXEL_ROTATE): the pixel service must answer them before any mail carries one. An id of zeros
+  # matches no send, so nothing is recorded.
+  if grep -q "^const PIXEL_ROTATE = true;" shared/Config.gs; then
+    rotated="${pixel%/o.gif}/a/00000000000000000000000000000000/logo.png"
+    answer=$(curl -sS -m 20 -o /dev/null -w '%{http_code} %{content_type}' "$rotated") || answer="no answer"
+    [ "$answer" = "200 image/png" ] || { echo "$rotated answered \"$answer\": the pixel service does not serve rotated addresses yet (deploy it first) — nothing was deployed."; exit 1; }
+    echo "Rotated tracking image: OK"
+  fi
 fi
 
 # 3. All three live deployments must be the known ones

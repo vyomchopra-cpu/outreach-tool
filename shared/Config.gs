@@ -42,6 +42,21 @@ const GOVERNANCE = {
   maxSendAttempts: 3,
 };
 
+// When the open pixel (and tracked links) are left out of a send, to keep tracking from costing inbox placement.
+// Decided by the gateway at hand-out (pixelGuard_ in gateway/AgentApi.gs), so every agent version obeys it.
+const PIXEL_GUARD = {
+  // A new sender sends plain mail for this many days from Senders.ramp_start_date (0 = no warm-up rule).
+  warmupDays: 7,
+  // A sender whose recent bounce rate is above this sends plain mail, before the bounce rule pauses it at
+  // GOVERNANCE.bounceRateHaltPct. Same window and minimums as that rule.
+  bounceRatePct: 2.0,
+  // The health check (every 15 minutes) records whether the pixel host answers with an image. A failure newer than
+  // this leaves the pixel out; an old or missing result changes nothing.
+  healthMaxAgeMinutes: 45,
+  // How often the domain in the pixel address is looked up on public blocklists. Listed = no pixel, no tracked links.
+  blocklistCheckHours: 24,
+};
+
 const MAX_HTML_BYTES = 102 * 1024; // Gmail clips above this — hard preflight fail
 
 /**
@@ -231,6 +246,9 @@ const TRACK_CLICKS = false;
  */
 const TRACKING_PIXEL_BASE = 'https://links.moveinsync.com/o.gif';
 
+/** Each mail gets its own pixel address and tag (pixelTag_ in Tracking.gs). false = the old fixed /o.gif?px= shape. */
+const PIXEL_ROTATE = true;
+
 function pixelBaseUrl_() {
   return TRACKING_PIXEL_BASE || CENTRAL_WEBAPP_URL;
 }
@@ -245,8 +263,11 @@ function campaignTracking_(campaign) {
     if (cell === '' || cell === undefined || cell === null) return dflt;
     return cell === true || String(cell).toLowerCase() === 'true';
   };
+  // "No pixel on the first mail": a first mail (no followup_of) carries no pixel, its follow-ups do. Off by default,
+  // so a campaign that is one mail and nothing more keeps counting opens.
+  const firstMailPlain = !(campaign && campaign.followup_of) && pick(campaign && campaign.skip_first_pixel, false);
   return {
-    opens: pick(campaign && campaign.track_opens, TRACK_OPENS),
+    opens: pick(campaign && campaign.track_opens, TRACK_OPENS) && !firstMailPlain,
     clicks: pick(campaign && campaign.track_clicks, TRACK_CLICKS),
   };
 }
@@ -254,7 +275,7 @@ function campaignTracking_(campaign) {
 /** An "open" faster than this after sending is almost certainly a prefetch, not a person. */
 const OPEN_MACHINE_WINDOW_SEC = 10;
 
-const AGENT_VERSION = '0.25.2'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
+const AGENT_VERSION = '0.26.0'; // bump alongside package.json's version — see docs/RELEASE_PROCESS.md
 
 /**
  * Synthetic queue rows and the throwaway campaign status that go with them.

@@ -147,7 +147,9 @@ function runHealthCheck_() {
     found.push({ kind: 'selftest', key: 'selftest:run', severity: 'warn', people: 1,
       summary: 'The self-test could not run', detail: String(e && e.message || e) });
   }
-  return runIssueCheck_(new Date(), found, { kinds: ['selftest'] });
+  // The open pixel's health and blocklist status, which the gateway reads before it lets a send carry the pixel.
+  try { runPixelChecks_(new Date()).forEach(function (i) { found.push(i); }); } catch (e) { /* never blinds the self-test */ }
+  return runIssueCheck_(new Date(), found, { kinds: HEALTH_CHECK_ISSUE_KINDS });
 }
 
 /** Admin-callable "check now": the self-test AND the data check, right away. */

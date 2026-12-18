@@ -87,6 +87,7 @@ function createCampaign_(input, admin) {
     interval_minutes: normalizeInterval_(input.intervalMinutes),
     track_opens: trackingFlag_(input.trackOpens, TRACK_OPENS),
     track_clicks: trackingFlag_(input.trackClicks, TRACK_CLICKS),
+    skip_first_pixel: trackingFlag_(input.skipFirstPixel, false),
     request_ref: String(input.requestRef || ''),
     skip_checks: input.skipChecks ? '1' : '',
     preflight_overrides: overrides.join(','),
@@ -123,6 +124,7 @@ function saveCampaignDraft(campaignId, input) {
     send_window: input.sendWindow ? normalizeSendWindow_(input.sendWindow) : (existing.send_window || normalizeSendWindow_('')),
     track_opens: trackingFlag_(input.trackOpens, existing.track_opens === '' ? TRACK_OPENS : existing.track_opens),
     track_clicks: trackingFlag_(input.trackClicks, existing.track_clicks === '' ? TRACK_CLICKS : existing.track_clicks),
+    skip_first_pixel: trackingFlag_(input.skipFirstPixel, existing.skip_first_pixel === '' ? false : existing.skip_first_pixel),
     // Editing invalidates any prior seed pass — must re-seed before launch —
     // AND any prior sender approval. The gateway lets a sender approve a draft,
     // so without this an exec could approve version 1, an operator could then

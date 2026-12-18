@@ -22,7 +22,9 @@ const SCHEMA = {
     // content rules an admin waived for this campaign: comma-separated check names (see preflightOverridable_)
     'preflight_overrides',
     // one optional file sent with every email of the campaign; the file itself is in the Attachments tab
-    'attachment_name', 'attachment_bytes'],
+    'attachment_name', 'attachment_bytes',
+    // 'TRUE' = the first mail goes without the open pixel; its follow-ups carry it (campaignTracking_ in Config.gs)
+    'skip_first_pixel'],
   Recipients: ['id', 'campaign_id', 'email', 'first_name', 'last_name', 'company', 'title',
     'recipient_tz', 'custom', 'assigned_sender', 'status', 'status_reason', 'verify_status', 'meeting_at'],
   Queue: ['id', 'campaign_id', 'recipient_id', 'sender_email', 'due_at_utc', 'status',
@@ -211,6 +213,34 @@ function bounceBaselineMs_(email) {
   const row = findRow_('Control', 'bounce_baseline:' + email);
   return row && row.value ? new Date(row.value).getTime() : 0;
 }
+/**
+ * Pixel safety state. The admin's health check writes it (admin/TrackingCheck.gs); the gateway reads it when it hands
+ * out mail (pixelGuard_). These Control keys live only in this file.
+ *   pixel_health     value 'ok' or 'fail: <what>', updated_at = when checked
+ *   pixel_blocklist  value '' (clean), 'listed: <list>' or 'unchecked: <why>', updated_at = when checked
+ */
+function pixelHealthRecord_() {
+  const row = findRow_('Control', 'pixel_health');
+  if (!row || !row.value) return null;
+  return { ok: String(row.value) === 'ok', atMs: new Date(row.updated_at).getTime() || 0, detail: String(row.value) };
+}
+function setPixelHealth_(ok, detail) {
+  upsertRow_('Control', { key: 'pixel_health', value: ok ? 'ok' : 'fail: ' + (detail || 'no image'),
+    updated_at: new Date(), updated_by: 'system:pixel-check' });
+}
+function pixelBlocklistRecord_() {
+  const row = findRow_('Control', 'pixel_blocklist');
+  const value = row && row.value ? String(row.value) : '';
+  return {
+    listedOn: value.indexOf('listed: ') === 0 ? value.slice(8) : '',
+    unchecked: value.indexOf('unchecked: ') === 0 ? value.slice(11) : '',
+    atMs: row ? (new Date(row.updated_at).getTime() || 0) : 0,
+  };
+}
+function setPixelBlocklist_(value) {
+  upsertRow_('Control', { key: 'pixel_blocklist', value: value || '', updated_at: new Date(), updated_by: 'system:pixel-check' });
+}
+
 function pauseSender_(email, reason, actor) {
   const row = findRow_('Senders', email);
   if (!row || row.status !== 'active') return false;

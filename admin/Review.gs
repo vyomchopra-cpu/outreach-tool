@@ -54,7 +54,7 @@ function reviewDraft_(input, actor, now, role) {
   const body = input.bodyMode === 'simple' ? withComplianceFooter_(sanitizeSimpleHtml_(input.bodySource)) : String(input.bodySource || '');
   const pseudo = {
     id: '', subject: String(input.subject || ''), preheader: String(input.preheader || ''), body_source: body,
-    sender_pool: pool.join(','), interval_minutes: input.intervalMinutes || '', send_window: isAdmin ? sendWindowText_(input.sendWindow) : '', track_opens: input.trackOpens, track_clicks: input.trackClicks,
+    sender_pool: pool.join(','), interval_minutes: input.intervalMinutes || '', send_window: isAdmin ? sendWindowText_(input.sendWindow) : '', track_opens: input.trackOpens, track_clicks: input.trackClicks, skip_first_pixel: input.skipFirstPixel,
     // a member's waiver is ignored here exactly as it is when the campaign is created
     preflight_overrides: isAdmin ? cleanPreflightOverrides_(input.preflightOverrides).join(',') : '',
   };
