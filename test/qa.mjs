@@ -2973,6 +2973,26 @@ check('bounces: one stray bounce changes nothing; repeated bounces pause THAT se
   if (!why || !/2 of the last 12 emails bounced/.test(why.value)) throw new Error('the reason is not recorded: ' + JSON.stringify(why));
   if (w.gw.call('pollDueJobs', 'a@moveinsync.com', w.SECRET).length !== 0) throw new Error('a paused sender was handed work');
 });
+check('bounces: notices about mail the tool did not send never count, and two notices for one email count once', () => {
+  const w = bounceWorld_();
+  // two notices about one email the sender wrote by hand (its Message-Id is in no Queue row)
+  w.gw.call('reportSignals', 'a@moveinsync.com', w.SECRET, [
+    { kind: 'bounce', gmail_message_id: 'n1', in_reply_to: '<personal@x>', from_header: 'mailer-daemon@googlemail.com' },
+    { kind: 'bounce', gmail_message_id: 'n2', in_reply_to: '<personal@x>', from_header: 'mailer-daemon@googlemail.com' },
+  ]);
+  if (w.status('a@moveinsync.com') !== 'active') throw new Error('bounces of mail the tool never sent paused the sender');
+  if (w.gw.rows('Signals').filter((s) => s.kind === 'bounce').length !== 2) throw new Error('the notices were not kept as signals');
+  // two notices for ONE campaign email
+  w.gw.call('reportSignals', 'a@moveinsync.com', w.SECRET, [
+    { kind: 'bounce', gmail_message_id: 'n3', in_reply_to: '<m0@x>', from_header: 'mailer-daemon@googlemail.com' },
+    { kind: 'bounce', gmail_message_id: 'n4', in_reply_to: '<m0@x>', from_header: 'mailer-daemon@googlemail.com' },
+  ]);
+  if (w.status('a@moveinsync.com') !== 'active') throw new Error('one bounced email was counted twice and paused the sender');
+  if (w.gw.call('recentBounceStats_', 'a@moveinsync.com', new Date()).bounced !== 1) throw new Error('one bounced email did not count as one');
+  // a second, different campaign email bouncing is a real second bounce
+  w.signal('bounce', 1);
+  if (w.status('a@moveinsync.com') !== 'paused') throw new Error('2 real bounces in 12 sends did not pause the sender');
+});
 check('bounces count by the days since the send, not "today": a bounce that comes back the next morning still counts', () => {
   const w = bounceWorld_();
   const yesterday = new Date(Date.now() - 20 * 3600e3);

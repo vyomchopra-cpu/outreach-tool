@@ -688,6 +688,11 @@ function findRecipientForReply_(senderEmail, sig) {
  * "today's bounces over today's sends" ratio is wrong both ways: it misses the overnight bounce and it blames a quiet
  * day. This looks at the last GOVERNANCE.bounceWindowDays days, and at nothing older than the last time a person resumed
  * the sender.
+ *
+ * Only bounces of mail this tool sent count, and each bounced email counts once. The Outreach/Bounces filter catches
+ * every bounce notice in the sender's inbox, including ones for mail they sent by hand, and one bounced email often
+ * brings two notices. Counting those raw paused a sender whose campaign had no bounce at all (2 notices about one
+ * personal email read as "2 of the last 53 bounced").
  */
 function recentBounceStats_(senderEmail, now) {
   const since = Math.max(now.getTime() - GOVERNANCE.bounceWindowDays * 864e5, bounceBaselineMs_(senderEmail));
@@ -695,9 +700,14 @@ function recentBounceStats_(senderEmail, now) {
     return q.sender_email === senderEmail && q.status === 'sent' && q.sent_at && new Date(q.sent_at).getTime() >= since
       && !isSyntheticRecipientId_(q.recipient_id);
   }).length;
-  const bounced = readRows_('Signals', function (g) {
-    return g.sender_email === senderEmail && g.kind === 'bounce' && g.ts && new Date(g.ts).getTime() >= since;
-  }).length;
+  const bouncedEmails = {};
+  readRows_('Signals', function (g) {
+    if (g.sender_email !== senderEmail || g.kind !== 'bounce' || !g.ts || new Date(g.ts).getTime() < since) return false;
+    if (!g.matched_recipient_id) return false;
+    bouncedEmails[g.in_reply_to || g.matched_recipient_id] = true;
+    return false;
+  });
+  const bounced = Object.keys(bouncedEmails).length;
   return { sent: sent, bounced: bounced, rate: sent > 0 ? (bounced / sent) * 100 : 0, sinceMs: since };
 }
 
@@ -767,8 +777,12 @@ function reportSignals(email, secret, signals) {
     } else if (sig.kind === 'bounce') {
       // A dead address stays dead. (Header-only detection cannot tell a full mailbox from a closed one, so both are treated as
       // dead; an admin can clear the row.)
-      if (recipient) retireRecipient_(recipient, 'bounced', 'bounce', 'sender:' + email, 'bounced');
-      recordBounceAndCheckHalt_(email);
+      // A bounce of mail this tool did not send (the sender's own email) is kept as a signal but changes nothing. A second
+      // notice for an email already marked bounced is not counted again.
+      if (recipient && recipient.status !== 'bounced') {
+        retireRecipient_(recipient, 'bounced', 'bounce', 'sender:' + email, 'bounced');
+        recordBounceAndCheckHalt_(email);
+      }
     } else if (sig.kind === 'unsubscribe' && sig.from_header) {
       addSuppression_(sig.from_header, 'unsubscribe', 'sender:' + email);
       cancelPendingQueueForEmail_(sig.from_header, 'unsubscribed');

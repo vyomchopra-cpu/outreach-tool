@@ -14,6 +14,13 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
+## [0.25.2] — 2026-12-18
+
+### Fixed
+- **A sender is no longer paused for bounces that are not from a campaign.** Only a bounce of an email the tool sent
+  counts toward the 3% limit, and an email that brings back two bounce notices counts once. Before, a bounce of a
+  sender's own personal email (two notices for one message) paused a sender whose campaign had no bounce at all.
+
 ## [0.25.1] — 2026-12-17
 
 ### Fixed
