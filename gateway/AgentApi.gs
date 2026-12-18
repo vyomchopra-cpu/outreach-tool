@@ -542,11 +542,16 @@ function pollDueJobs(email, secret) {
     eligible.push(job);
   }
 
+  // Whether this sender's prospect mail may carry the pixel / tracked links right now. Worked out once per check-in,
+  // and only when there is prospect mail to hand out. Seeds and tests are untouched (they never get a tracking id).
+  const guard = eligible.some(function (j) { return !isSyntheticRecipientId_(j.q.recipient_id); })
+    ? pixelGuard_(sender, now) : null;
+
   return eligible.map(function (job) {
     const q = job.q;
     const isSynthetic = isSyntheticRecipientId_(q.recipient_id);
     const recipient = job.recipient;
-    const campaign = job.campaign;
+    const campaign = guard && !isSynthetic ? guardedCampaign_(job.campaign, guard) : job.campaign;
 
     // Minted at hand-out, not at queue time, and persisted so an open weeks
     // later still resolves. Generated here rather than on the agent because
@@ -709,6 +714,28 @@ function recentBounceStats_(senderEmail, now) {
   });
   const bounced = Object.keys(bouncedEmails).length;
   return { sent: sent, bounced: bounced, rate: sent > 0 ? (bounced / sent) * 100 : 0, sinceMs: since };
+}
+
+/**
+ * The facts pixelGuardDecision_ (shared/PixelGuard.gs) needs for one sender. The bounce figures read Queue and Signals,
+ * so they are kept for 30 minutes rather than worked out on every check-in; a failure to read anything here means
+ * "no rule fires", never "stop sending".
+ */
+function pixelGuard_(sender, now) {
+  let bounce = null;
+  try {
+    const cache = CacheService.getScriptCache();
+    const key = 'pxg_bounce:' + sender.email;
+    const hit = cache.get(key);
+    if (hit) bounce = JSON.parse(hit);
+    else { bounce = recentBounceStats_(sender.email, now); cache.put(key, JSON.stringify(bounce), 1800); }
+  } catch (e) { bounce = null; }
+  let health = null, blocklisted = '';
+  try { health = pixelHealthRecord_(); } catch (e) { health = null; }
+  try { blocklisted = pixelBlocklistRecord_().listedOn; } catch (e) { blocklisted = ''; }
+  return pixelGuardDecision_({
+    now: now, rampStartDate: sender.ramp_start_date, bounce: bounce, health: health, blocklisted: blocklisted,
+  });
 }
 
 /** Pauses the one sender whose recent mail is bouncing too much. Everyone else keeps sending. */

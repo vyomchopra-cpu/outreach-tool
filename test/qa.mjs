@@ -1214,7 +1214,9 @@ check('tracking: per-campaign flags, safe defaults, and a pixel host that can di
   const html = '<html><body><a href="https://example.com/x">x</a></body></html>';
   const withPixelHost = run(`applyTracking_(${JSON.stringify(html)}, '${id}', 'https://gw.example/exec', `
     + "{ trackOpens: true, trackClicks: false, pixelBaseUrl: 'https://t.example.com/o.gif' })");
-  if (!withPixelHost.includes('https://t.example.com/o.gif?px=' + id)) throw new Error('pixel is not served from the configured host');
+  if (!new RegExp(`src="https://t\\.example\\.com/[a-z]/${id}(/[a-z0-9-]+)?\\.(gif|png)"`).test(withPixelHost)) throw new Error('pixel is not served from the configured host');
+  const viaGateway = run(`applyTracking_(${JSON.stringify(html)}, '${id}', 'https://gw.example/exec', { trackOpens: true, trackClicks: false })`);
+  if (!viaGateway.includes('https://gw.example/exec?px=' + id)) throw new Error('with no pixel host the pixel must keep the ?px= shape the gateway reads');
   if (!withPixelHost.includes('href="https://example.com/x"')) throw new Error('links were rewritten although click tracking is off');
   const both = run(`applyTracking_(${JSON.stringify(html)}, '${id}', 'https://gw.example/exec', `
     + "{ trackOpens: true, trackClicks: true, pixelBaseUrl: 'https://t.example.com/o.gif' })");
@@ -3630,7 +3632,8 @@ check('open pixel: sent mail loads it from links.moveinsync.com, clicks still go
       + '{ trackOpens: true, trackClicks: true, pixelBaseUrl: pixelBaseUrl_() })', ctx);
     const imgs = html.match(/<img\b[^>]*>/gi) || [];
     if (imgs.length !== 1) return imgs.length + ' tracking images instead of one';
-    if (!imgs[0].includes(`src="${OWN}?px=${id}"`)) return 'the image is not loaded from ' + OWN + ': ' + imgs[0];
+    // Rotated (see the rotation check): our own host, the id in the path, a shape the relay answers.
+    if (!new RegExp(`src="https://links\\.moveinsync\\.com/[a-z]/${id}(/[a-z0-9-]+)?\\.(gif|png)"`).test(imgs[0])) return 'the image is not loaded from ' + OWN + ': ' + imgs[0];
     if (!html.includes(`href="${gw}?ln=${id}`)) return 'tracked links no longer go through the gateway';
     return '';
   };
@@ -4212,6 +4215,157 @@ check('Gmail send keeps · × • – ’ and non-breaking spaces (no "?" in sub
   const parts = raw.split(/\r\n\r\n/).map((p) => p.split('\r\n')[0]).filter((l) => /^[A-Za-z0-9+/=]{8,}$/.test(l)).map((l) => Buffer.from(l, 'base64').toString('utf8'));
   if (!parts.includes(html)) throw new Error('the HTML part lost its characters');
   if (!parts.some((p) => p.includes('·') && p.includes('×') && !p.includes('<'))) throw new Error('the text part lost its characters');
+});
+
+// ───────────── pixel rotation, first-mail option and guardrails (0.26.0) ─────────────
+
+const pixelCtx_ = (extra) => {
+  const ctx = vm.createContext({ Utilities: { getUuid: () => 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' } });
+  ['shared/Config.gs', 'shared/Tracking.gs', 'shared/PixelGuard.gs'].forEach((f) => vm.runInContext(readFileSync(f, 'utf8'), ctx));
+  if (extra) vm.runInContext(extra, ctx);
+  return ctx;
+};
+const { createHash } = await import('node:crypto');
+const randomHexId_ = (i) => createHash('md5').update('px' + i).digest('hex');
+
+check('pixel rotation: every mail gets its own address and tag, every one is a shape the relay answers, and it can be turned off', async () => {
+  process.env.RELAY_NO_LISTEN = '1';
+  const { PATH_ID } = await import('../tracking-relay/server.mjs');
+  const ctx = pixelCtx_();
+  const base = 'https://links.moveinsync.com/o.gif';
+  const srcs = new Set(), shapes = new Set(), tags = new Set();
+  for (let i = 0; i < 300; i++) {
+    const id = randomHexId_(i);
+    const html = vm.runInContext(`applyTracking_('<body>hi</body>', '${id}', 'https://gw.example/exec', { trackOpens: true, trackClicks: false, pixelBaseUrl: '${base}' })`, ctx);
+    const imgs = html.match(/<img\b[^>]*>/gi) || [];
+    if (imgs.length !== 1) throw new Error(imgs.length + ' images in one mail');
+    const src = (imgs[0].match(/src="([^"]+)"/) || [])[1] || '';
+    if (!src.startsWith('https://links.moveinsync.com/')) throw new Error('left our host: ' + src);
+    const path = new URL(src).pathname;
+    const m = PATH_ID.exec(path);
+    if (!m || m[1] !== id) throw new Error('the relay would not answer (or would read the wrong id from) ' + src);
+    if (/[?&]px=/.test(src)) throw new Error('a rotated address still carries ?px=');
+    if (!/\balt=""/.test(imgs[0])) throw new Error('the pixel lost alt=""');
+    if (/display:\s*none|visibility:\s*hidden/i.test(imgs[0])) throw new Error('a hidden pixel is never loaded by some clients');
+    srcs.add(src); shapes.add(path.replace(id, 'ID')); tags.add(imgs[0].replace(src, 'SRC'));
+  }
+  if (srcs.size !== 300) throw new Error('two mails shared one pixel address');
+  if (shapes.size < 30) throw new Error('only ' + shapes.size + ' address shapes in 300 mails');
+  if (tags.size < 50) throw new Error('only ' + tags.size + ' different tags in 300 mails');
+  // The same send always renders the same pixel, so the console's preview is the mail that goes out.
+  const one = `applyTracking_('<body>x</body>', '${randomHexId_(1)}', 'g', { trackOpens: true, trackClicks: false, pixelBaseUrl: '${base}' })`;
+  if (vm.runInContext(one, ctx) !== vm.runInContext(one, ctx)) throw new Error('the pixel is not stable for one send');
+  // PIXEL_ROTATE is a const, so rebuild the context with it off.
+  const cfgOff = readFileSync('shared/Config.gs', 'utf8').replace('const PIXEL_ROTATE = true;', 'const PIXEL_ROTATE = false;');
+  if (cfgOff === readFileSync('shared/Config.gs', 'utf8')) throw new Error('could not find the PIXEL_ROTATE line');
+  const ctxOff = vm.createContext({ Utilities: { getUuid: () => 'a' } });
+  vm.runInContext(cfgOff, ctxOff); vm.runInContext(readFileSync('shared/Tracking.gs', 'utf8'), ctxOff);
+  const plain = vm.runInContext(one, ctxOff);
+  if (!plain.includes(`${base}?px=${randomHexId_(1)}`)) throw new Error('PIXEL_ROTATE = false does not bring back the old address');
+});
+
+check('pixel relay: rotated addresses serve rotating real images of the right type, relay the id, and the old address still works', async () => {
+  process.env.RELAY_NO_LISTEN = '1';
+  const { createRelay, IMAGES } = await import('../tracking-relay/server.mjs');
+  const http = await import('node:http');
+  const forwarded = [];
+  const server = createRelay({ gatewayUrl: 'https://gw.example/exec', fetchImpl: async (u) => { forwarded.push(String(u)); return { ok: true }; } });
+  await new Promise((r) => server.listen(0, r));
+  const port = server.address().port;
+  const get = (path, method = 'GET') => new Promise((res, rej) => {
+    const rq = http.request({ port, path, method }, (r) => { const parts = []; r.on('data', (d) => parts.push(d)); r.on('end', () => res({ status: r.statusCode, type: r.headers['content-type'], body: Buffer.concat(parts) })); });
+    rq.on('error', rej); rq.end();
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  try {
+    for (const t of ['gif', 'png']) {
+      if (IMAGES[t].length < 10) throw new Error('too few ' + t + ' images to rotate');
+      if (new Set(IMAGES[t].map((b) => b.toString('hex'))).size !== IMAGES[t].length) throw new Error('two ' + t + ' images are identical');
+    }
+    if (!IMAGES.png.every((b) => b.subarray(1, 4).toString() === 'PNG')) throw new Error('a PNG is not a PNG');
+    if (!IMAGES.gif.every((b) => b.subarray(0, 6).toString() === 'GIF89a' && b[b.length - 1] === 0x3b)) throw new Error('a GIF is not a GIF');
+    const cases = [['/i/ID.gif', 'image/gif', 'GIF'], ['/a/ID.png', 'image/png', 'PNG'], ['/s/ID/logo.gif', 'image/gif', 'GIF'],
+      ['/m/ID/spacer.png', 'image/png', 'PNG'], ['/pixel/c/ID.png', 'image/png', 'PNG']];
+    for (let i = 0; i < cases.length; i++) {
+      const [shape, type, magic] = cases[i];
+      const id = randomHexId_(1000 + i);
+      const r = await get(shape.replace('ID', id));
+      if (r.status !== 200 || r.type !== type || !r.body.toString('latin1').includes(magic)) throw new Error(shape + ' answered ' + r.status + ' ' + r.type);
+      await settle();
+      if (!forwarded.some((u) => u === 'https://gw.example/exec?px=' + id)) throw new Error(shape + ' did not pass the open to the gateway');
+    }
+    const bodies = new Set();
+    for (let i = 0; i < 40; i++) bodies.add((await get('/i/' + randomHexId_(2000 + i) + '.gif')).body.toString('hex'));
+    if (bodies.size < 4) throw new Error('the image never changes');
+    const legacy = await get('/o.gif?px=' + randomHexId_(3000));
+    if (legacy.status !== 200 || legacy.type !== 'image/gif') throw new Error('mail already sent (old address) stopped getting its image');
+    for (const bad of ['/i/notanid.gif', '/i/' + randomHexId_(1) + '.jpg', '/i/' + randomHexId_(1).toUpperCase() + '.gif', '/i/' + randomHexId_(1) + '/../../x.gif']) {
+      if ((await get(bad)).status === 200) throw new Error('answered an address the tool never writes: ' + bad);
+    }
+    if ((await get('/a/' + randomHexId_(4000) + '.png', 'POST')).status !== 404) throw new Error('only GET/HEAD may load the pixel');
+  } finally { server.close(); }
+});
+
+check('first-mail option: off by default, leaves only a first mail plain, and a follow-up always counts opens', () => {
+  const ctx = pixelCtx_();
+  const t = (row) => vm.runInContext('campaignTracking_(' + JSON.stringify(row) + ')', ctx);
+  if (t({}).opens !== true) throw new Error('a campaign that never set the option must keep counting opens');
+  if (t({ skip_first_pixel: '' }).opens !== true || t({ skip_first_pixel: 'FALSE' }).opens !== true) throw new Error('a single mail lost its opens');
+  if (t({ skip_first_pixel: 'TRUE' }).opens !== false) throw new Error('the first mail still carries the pixel with the option on');
+  if (t({ skip_first_pixel: true, followup_of: 'c1' }).opens !== true) throw new Error('a follow-up must carry the pixel');
+  if (t({ skip_first_pixel: true, track_opens: 'FALSE', followup_of: 'c1' }).opens !== false) throw new Error('the option turned opens ON for a campaign that had them off');
+  if (t({ skip_first_pixel: 'TRUE', track_clicks: 'TRUE' }).clicks !== true) throw new Error('the option must not touch clicks');
+  const store = readFileSync('admin/Store.gs', 'utf8');
+  if (!/'skip_first_pixel'\]/.test(store)) throw new Error('Campaigns has no skip_first_pixel column');
+  const camp = stripComments_(readFileSync('admin/Campaign.gs', 'utf8'));
+  if ((camp.match(/skip_first_pixel:\s*trackingFlag_\(input\.skipFirstPixel/g) || []).length !== 2) throw new Error('create and save must both store the option');
+  const ui = readFileSync('admin/ui/NewCampaign.html', 'utf8');
+  if (!/id="ncFirstPlain"/.test(ui) || !/skipFirstPixel:\s*S\.trackOpens && S\.skipFirstPixel/.test(ui)) throw new Error('the New campaign screen does not offer or send the option');
+});
+
+check('pixel guard: each rule takes the pixel (and where it must, the links) out, and nothing else does', () => {
+  const ctx = pixelCtx_();
+  const now = new Date('2026-12-18T10:00:00Z');
+  const d = (o) => vm.runInContext('pixelGuardDecision_(' + JSON.stringify(Object.assign({ now: now.toISOString() }, o)) + ')', ctx);
+  const old = '2026-10-01';
+  const clean = d({ rampStartDate: old, bounce: { sent: 50, bounced: 0, rate: 0 }, health: { ok: true, atMs: now - 60000 }, blocklisted: '' });
+  if (!clean.pixel || !clean.links) throw new Error('a healthy, settled sender lost tracking: ' + JSON.stringify(clean));
+  if (!d({}).pixel) throw new Error('missing facts must never take tracking away');
+  const listed = d({ rampStartDate: old, blocklisted: 'Spamhaus DBL' });
+  if (listed.pixel || listed.links) throw new Error('a listed domain must take the pixel and the links out');
+  const down = d({ rampStartDate: old, health: { ok: false, atMs: now - 10 * 60000 } });
+  if (down.pixel || !down.links) throw new Error('a failing pixel host must take only the pixel out');
+  if (!d({ rampStartDate: old, health: { ok: false, atMs: now - 5 * 3600000 } }).pixel) throw new Error('an old failure must not keep the pixel out forever');
+  const bouncy = d({ rampStartDate: old, bounce: { sent: 40, bounced: 1 + 1, rate: 5 } });
+  if (bouncy.pixel || bouncy.links) throw new Error('a sender bouncing above the guard must send plain mail');
+  if (!d({ rampStartDate: old, bounce: { sent: 4, bounced: 2, rate: 50 } }).pixel) throw new Error('too few sends to judge must not trip the bounce rule');
+  const fresh = d({ rampStartDate: '2026-12-15' });
+  if (fresh.pixel || fresh.links || !/warming/.test(fresh.reasons.join())) throw new Error('a sender in its first days must send plain mail');
+  if (!d({ rampStartDate: '2026-12-01' }).pixel) throw new Error('the warm-up never ends');
+  const g = vm.runInContext(`guardedCampaign_({ id: 'c', track_opens: 'TRUE', track_clicks: 'TRUE', skip_first_pixel: 'TRUE', followup_of: 'p' }, { pixel: false, links: true })`, ctx);
+  if (g.track_opens !== false || g.track_clicks !== true || g.id !== 'c') throw new Error('guardedCampaign_ narrowed the wrong thing: ' + JSON.stringify(g));
+  const g2 = vm.runInContext(`campaignTracking_(guardedCampaign_({ skip_first_pixel: 'TRUE' }, { pixel: true, links: true }))`, ctx);
+  if (g2.opens !== false) throw new Error('an old agent re-reading the handed-out row would put the pixel back on a plain first mail');
+  const api = stripComments_(readFileSync('gateway/AgentApi.gs', 'utf8'));
+  if (!/const campaign = guard && !isSynthetic \? guardedCampaign_\(job\.campaign, guard\) : job\.campaign;/.test(api)) throw new Error('the gateway does not apply the guard when it hands out mail');
+  if (!/function pixelGuard_\(sender, now\)[\s\S]*?CacheService[\s\S]*?pixelGuardDecision_\(/.test(api)) throw new Error('pixelGuard_ must cache the bounce figures and use the shared decision');
+});
+
+check('pixel checks: blocklist answers are read correctly, and the 5-minute check never closes the health check\'s pixel issues', () => {
+  const ctx = pixelCtx_();
+  const v = (o) => vm.runInContext('dblVerdict_(' + JSON.stringify(o) + ')', ctx);
+  if (v({ Status: 3 }) !== 'clean') throw new Error('NXDOMAIN means not listed');
+  if (v({ Status: 0, Answer: [{ type: 1, data: '127.0.1.2' }] }) !== 'listed') throw new Error('127.0.1.x is a listing');
+  if (v({ Status: 0, Answer: [{ type: 1, data: '127.255.255.254' }] }) !== 'unknown') throw new Error('a refused query is not a listing');
+  if (v({ Status: 2 }) !== 'unknown' || v(null) !== 'unknown') throw new Error('a failed query is not a listing');
+  const r = (h) => vm.runInContext(`registeredDomain_('${h}')`, ctx);
+  if (r('links.moveinsync.com') !== 'moveinsync.com' || r('a.b.example.co.in') !== 'example.co.in') throw new Error('wrong registered domain');
+  const issues = readFileSync('admin/Issues.gs', 'utf8');
+  if (!/HEALTH_CHECK_ISSUE_KINDS = \['selftest', 'pixel_down', 'pixel_blocklisted'\]/.test(issues)) throw new Error('pixel issue kinds are not owned by the health check');
+  const mon = stripComments_(readFileSync('admin/Monitor.gs', 'utf8'));
+  if (!/runPixelChecks_\(new Date\(\)\)/.test(mon) || !/kinds: HEALTH_CHECK_ISSUE_KINDS/.test(mon)) throw new Error('the health check does not run the pixel checks');
+  const tc = stripComments_(readFileSync('admin/TrackingCheck.gs', 'utf8'));
+  if (!/SPAMHAUS_DQS_KEY/.test(tc) || !/dq\.spamhaus\.net/.test(tc)) throw new Error('the blocklist check must use the DQS key, not public resolvers');
 });
 
 await Promise.all(pendingChecks);

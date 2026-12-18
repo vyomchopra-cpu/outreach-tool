@@ -22,6 +22,8 @@ const ISSUE_ACTIVE_CAMPAIGN_STATUSES = ['awaiting_approval', 'seeding', 'canary'
 const ISSUE_WAITING_APPROVAL_HOURS = 4;
 const ISSUE_OPTOUT_CHECK_HOURS = 24;
 const ISSUE_MIN_MAIL_QUOTA = 20;
+/** Kinds only the 15-minute health check (runHealthCheck_) raises and resolves. */
+const HEALTH_CHECK_ISSUE_KINDS = ['selftest', 'pixel_down', 'pixel_blocklisted'];
 
 /** Fixes each kind offers on the Home screen; the screen maps ids to buttons. */
 function issueFixes_(kind) {
@@ -217,7 +219,7 @@ function reconcileIssues_(desired, now, opts) {
   // Two producers share the tab: the 5-minute check (everything except self-test) and the
   // 15-minute self-test. Each may only resolve ITS OWN kinds, or they would keep closing each other's.
   const managed = (opts && opts.kinds) || null;
-  const mine = function (kind) { return managed ? managed.indexOf(kind) !== -1 : kind !== 'selftest'; };
+  const mine = function (kind) { return managed ? managed.indexOf(kind) !== -1 : HEALTH_CHECK_ISSUE_KINDS.indexOf(kind) === -1; };
   const open = readRows_('Issues', function (i) { return i.state === 'open' && mine(i.kind); });
   const byKey = {};
   open.forEach(function (i) { byKey[i.subject_key] = i; });

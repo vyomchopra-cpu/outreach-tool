@@ -5,27 +5,37 @@ because the gateway (Google Apps Script) cannot serve an image or sit on a compa
 
 | Request | Answer |
 |---|---|
-| `GET` / `HEAD /o.gif?px=<32 hex>` | `200 image/gif`, never cached. A well-formed id is then passed to the gateway in the background |
+| `GET` / `HEAD /o.gif?px=<32 hex>` | `200 image/gif`, never cached. A well-formed id is then passed to the gateway in the background. The old fixed address: mail sent before 0.26.0 uses it |
+| `GET` / `HEAD /<x>/<32 hex>.gif` or `.png`, `/<x>/<32 hex>/<name>.gif` or `.png` | the same, with the type taken from the extension. These are the rotated addresses the tool writes since 0.26.0 (`pixelTag_` in `shared/Tracking.gs`) |
 | `GET /healthz` (and `/`) | `200 ok` — for the liveness, readiness and startup probes |
 | anything else | `404` |
+
+**Rotation.** Each answer is one of 18 transparent images per type (1x1, 1x2 or 2x1, in different invisible colours),
+so the bytes differ from request to request. The tool also varies the address shape and the `<img>` tag per mail, so
+no fixed pattern repeats across sends.
+
+**Order when changing routes:** deploy this service first, then the tool. `scripts/deploy-all.sh` refuses to deploy the
+tool while a rotated address (`/a/<zeros>/logo.png`) does not answer `200 image/png`.
 
 All of these also work under a context path the ingress adds (`/pixel/o.gif`, `/pixel/healthz`), whether or not the
 platform strips it. It never fails the image even if the gateway is down, relays only well-formed ids, caps forwards in
 flight at 25 and ignores the same id seen again within 5 seconds. It stores nothing, holds no secrets and logs no ids.
 No dependencies. Port from `PORT` (default 3000, the platform's Node default); optional `GATEWAY_URL` (default: the live gateway).
 
-## Where it runs (checked 17 Dec 2026)
+## Where it runs (checked 18 Dec 2026)
 
-It belongs in the **internal-tools** cluster (`internal-tools-mum`, Mumbai), not in production: the first request (DIA #371,
+It runs in the **internal-tools** cluster (`internal-tools-mum`, Mumbai), not in production: the first request (DIA #371,
 PROD Singapore) went live but the Deployer step was rejected with "Onboard in Internal tools cluster, not in production".
 DevOps then set up the internal copy. It must stay open to the **public internet**, because recipients' mail apps load the image.
 
 | Address | Goes to |
 |---|---|
-| `https://mis-outreach-pixel.moveinsync.com` | the internal-tools copy |
-| `https://links.moveinsync.com` (the one used in mail) | still the PROD copy, until DevOps points it at internal-tools. The internal copy already answers for this name |
+| `https://links.moveinsync.com` (the one used in mail) | the internal-tools copy. DevOps moved it on 18 Dec 2026; DNS points at the `int-tools-mum-public` load balancer |
+| `https://mis-outreach-pixel.moveinsync.com` | no longer resolves. Use `links.moveinsync.com` |
 
-The address in mail does not change when DevOps moves it. The PROD copy should be retired only after the move is checked.
+Central builds come from `mis-ci.yml` on `master` (TO-29900, merged 18 Dec 2026). Checked after the move: `/healthz` says
+`ok`, `/o.gif` returns the image, and real opens from sent mail reach the gateway and are counted. The PROD Singapore copy is
+left in place.
 
 ## Onboarding through DIA (Service Onboarding)
 

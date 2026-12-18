@@ -151,7 +151,7 @@ function assertMemberMaySend_(actor, pool, input) {
  * their approval, and hands the campaign to the advancer.
  *
  * input: { name, subject, preheader, bodySource, senderPool: [email], listId,
- *          tzMode?, intervalMinutes?, trackOpens?, trackClicks?, requestRef? }
+ *          tzMode?, intervalMinutes?, trackOpens?, trackClicks?, skipFirstPixel?, requestRef? }
  *
  * If preflight has blocking problems nothing is started: the draft is left for
  * fixing and the problems are returned. No email goes to anyone, and no approval

@@ -14,6 +14,23 @@ belongs in the commit message and the file it touched, not here.
 
 ## [Unreleased]
 
+## [0.26.0] — 2026-12-18
+
+### Added
+- **The open pixel is different in every email.** Its address, file type (GIF or PNG), size and tag change from mail
+  to mail, and the pixel service answers with one of 36 different transparent images, so no fixed pattern repeats
+  across your sends. Mail sent before this keeps counting opens at the old address.
+- **"No open pixel on this first mail"** under New campaign → Advanced. Tick it when you will send follow-ups: the
+  first cold mail goes plain, and the follow-ups count opens. It is off by default, so a single mail keeps counting
+  opens. Opens are then not available to pick "opened / not opened" for that campaign's follow-ups.
+- **Tracking steps aside by itself when it could hurt delivery.** A send goes without the pixel when the pixel
+  service is not answering, and without the pixel and tracked links when the sender is in its first 7 days, when its
+  recent bounce rate is above 2% (before the 3% pause), or when the tracking domain is on Spamhaus's blocklist.
+  Sending itself never stops for any of these.
+- **Two new alerts on Home:** "The open pixel is not answering" and "The tracking domain is on a blocklist". The
+  blocklist check runs once a day once the free Spamhaus key is set (Script Property `SPAMHAUS_DQS_KEY` in the console
+  project); without it the check is skipped.
+
 ## [0.25.2] — 2026-12-18
 
 ### Fixed
